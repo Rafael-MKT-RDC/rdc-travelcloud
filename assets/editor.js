@@ -662,16 +662,16 @@ function telaPortal(g, x, y, w, h, cfg, logo, hero, rdc, sys, icones, icAjuda, i
 
   var cx = x + 16*k, meio = yCab + hCab/2;
   if(logo){
-    var alt = 26*k, larg = Math.min(104*k, logo.width * (alt/logo.height));
+    var alt = 31*k, larg = Math.min(125*k, logo.width * (alt/logo.height));
     g.drawImage(logo, cx, meio - alt/2, larg, alt);
     cx += larg + 12*k;
   } else {
     /* o padrão RDC mostra o espaço reservado do logo */
-    var lw = 52*k, lh = 26*k;
+    var lw = 62*k, lh = 31*k;
     g.strokeStyle = corTexto; g.lineWidth = 1.5*k;
     caminhoArredondado(g, cx, meio-lh/2, lw, lh, 7*k); g.stroke();
     g.fillStyle = corTexto;
-    g.font = '700 ' + (7*k) + 'px Inter, sans-serif';
+    g.font = '700 ' + (8.4*k) + 'px Inter, sans-serif';
     g.textAlign = 'center';
     g.fillText('seu logo aqui', cx + lw/2, meio);
     g.textAlign = 'left';
