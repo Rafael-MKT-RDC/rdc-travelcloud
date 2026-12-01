@@ -1505,6 +1505,9 @@ function ligarEditor(){
     clearTimeout(mockPendente);
     mockPendente = setTimeout(function(){
       montaMockup(rascunho, 1, function(c, doisAparelhos){
+        /* o tamanho vai antes do src: sem ele a caixa encolhe enquanto a
+           imagem não carregou, e a tela dá um pulo quando ela chega */
+        alvo.width = c.width; alvo.height = c.height;
         alvo.src = c.toDataURL('image/png');     /* ver a nota em pintaQR */
         $('mockDica').textContent = doisAparelhos
           ? 'Dois aparelhos: a home do app do cliente na frente e o portal com a marca atrás. PNG sem fundo, pronto para proposta, e-mail e apresentação.'
