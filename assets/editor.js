@@ -1337,7 +1337,7 @@ function verEditor(cfg, idx){
     '<p class="dica">Para a apresentação, o e-mail ou o impresso: quem apontar a câmera '+
     'abre o protótipo do cliente. Ele acompanha o link acima.</p>'+
     '<div class="qr-linha">'+
-      '<div class="qr-moldura"><canvas id="qrTela"></canvas></div>'+
+      '<div class="qr-moldura"><img id="qrTela" alt="QR code do link"></div>'+
       '<div class="qr-lado">'+
         '<code id="qrLink"></code>'+
         '<div class="rodape-acoes">'+
@@ -1353,7 +1353,7 @@ function verEditor(cfg, idx){
     '<p class="dica" id="mockDica">Aparelho montado com a marca do cliente, pronto para '+
     'proposta, e-mail e apresentação.</p>'+
     '<div class="mock-linha">'+
-      '<div class="mock-caixa"><canvas id="mockTela"></canvas></div>'+
+      '<div class="mock-caixa"><img id="mockTela" alt="Imagem do protótipo"></div>'+
       '<div class="mock-lado">'+
         '<div class="rodape-acoes"><button class="b" id="btMockPng">Baixar PNG</button></div>'+
         '<p class="dica" style="margin:0">Fundo transparente, em tamanho grande — dá para '+
@@ -1479,11 +1479,20 @@ function ligarEditor(){
 
   /* --- QR code do link, sempre igual ao apelido que está no campo --- */
   function linkAtual(){ return SITE + '/' + (rascunho.slug || 'cliente'); }
+  /* O desenho sai de um canvas fora da página e a prévia é uma <img>.
+     Em algumas máquinas o navegador pinta todo canvas de preto na tela
+     (aceleração de vídeo), mesmo com o conteúdo correto — foi o que
+     aconteceu aqui: o PNG baixava certo e a prévia aparecia preta.
+     Como imagem, o que se vê é o mesmo arquivo que se baixa. */
   function pintaQR(){
     var tela = $('qrTela'); if(!tela) return;
     var url = linkAtual();
     $('qrLink').textContent = url;
-    try{ qrDesenha(tela, url, 6); }
+    try{
+      var c = document.createElement('canvas');
+      qrDesenha(c, url, 6);
+      tela.src = c.toDataURL('image/png');
+    }
     catch(e){ $('qrLink').textContent = 'Não consegui gerar: ' + e.message; }
   }
   pintaQR();
@@ -1496,10 +1505,7 @@ function ligarEditor(){
     clearTimeout(mockPendente);
     mockPendente = setTimeout(function(){
       montaMockup(rascunho, 1, function(c, doisAparelhos){
-        var g = alvo.getContext('2d');
-        alvo.width = c.width; alvo.height = c.height;
-        g.clearRect(0,0,c.width,c.height);
-        g.drawImage(c, 0, 0);
+        alvo.src = c.toDataURL('image/png');     /* ver a nota em pintaQR */
         $('mockDica').textContent = doisAparelhos
           ? 'Dois aparelhos: a home do app do cliente na frente e o portal com a marca atrás. PNG sem fundo, pronto para proposta, e-mail e apresentação.'
           : 'O portal com a marca do cliente. PNG sem fundo, pronto para proposta, e-mail e apresentação.';
