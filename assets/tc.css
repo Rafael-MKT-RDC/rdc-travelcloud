@@ -70,12 +70,12 @@ a,button,label,select,input,.opt,.tab,.card,.dest,.chip{touch-action:manipulatio
   display:flex;align-items:center;gap:12px;position:relative;z-index:40}
 .stickytop{position:sticky;top:0;z-index:41}
 .hd.plain{background:#fff;color:var(--ink);border-bottom:1px solid var(--line)}
-.hd .logo{height:31px;max-width:125px;object-fit:contain;object-position:left}
-.hd .logo-ph{height:31px;min-width:62px;border:1.5px solid currentColor;border-radius:7px;
-  display:flex;align-items:center;justify-content:center;font-size:9.5px;line-height:1.05;
+.hd .logo{height:39px;max-width:156px;object-fit:contain;object-position:left}
+.hd .logo-ph{height:39px;min-width:78px;border:1.5px solid currentColor;border-radius:7px;
+  display:flex;align-items:center;justify-content:center;font-size:11.5px;line-height:1.05;
   text-align:center;padding:2px 5px;font-weight:700;opacity:.9}
-.hd .logo-txt{font-size:23px;font-weight:800;letter-spacing:-.6px;color:var(--brand-texto)}
-.hd .div{width:1px;height:22px;background:currentColor;opacity:.4}
+.hd .logo-txt{font-size:29px;font-weight:800;letter-spacing:-.6px;color:var(--brand-texto)}
+.hd .div{width:1px;height:26px;background:currentColor;opacity:.4}
 .hd .rot{font-size:16.5px;font-weight:600;letter-spacing:-.2px}
 .hd-ini{display:flex;align-items:center;gap:12px;background:none;border:0;padding:0;margin:0;
   color:inherit;font-family:inherit;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
