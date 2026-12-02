@@ -808,14 +808,43 @@ function telaPortal(g, x, y, w, h, cfg, logo, hero, rdc, sys, icones, icAjuda, i
   g.restore();
 }
 
-/* ---- a tela do app do cliente: é só a imagem enviada ---- */
+/* ---- cor da última faixa da imagem, para emendar o que sobra embaixo ---- */
+var baseIm = null, baseCor = '#0E1A2B';
+function corDaBase(im){
+  if(baseIm === im) return baseCor;
+  var cor = '#0E1A2B';
+  try{
+    var n = document.createElement('canvas');
+    n.width = 1; n.height = 1;
+    var q = n.getContext('2d');
+    var faixa = Math.max(1, Math.round(im.height * 0.02));
+    q.drawImage(im, 0, im.height - faixa, im.width, faixa, 0, 0, 1, 1);
+    var d = q.getImageData(0, 0, 1, 1).data;
+    cor = 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
+  }catch(e){}                       /* imagem de outra origem sem CORS: fica o escuro */
+  baseIm = im; baseCor = cor;
+  return cor;
+}
+
+/* ---- a tela do app do cliente: é só a imagem enviada ----
+   Entra sempre na largura cheia, encostada no topo: nada é cortado dos lados,
+   que é onde ficam os cantos da interface do parceiro. Se a imagem for mais
+   alta que a tela, o excesso some embaixo, como se a pessoa ainda não tivesse
+   rolado. Se for mais baixa, o que sobra recebe a cor da última linha dela.
+   Cortar pelos lados foi testado e descartado: numa tela 16:9 comia 20% da
+   largura. Não reintroduzir sem combinar. */
 function telaImagem(g, x, y, w, h, im){
   g.save();
   caminhoArredondado(g, x, y, w, h, 30*(w/368)); g.clip();
   g.fillStyle = '#0E1A2B'; g.fillRect(x, y, w, h);
   if(im){
-    var e = Math.max(w/im.width, h/im.height);
-    g.drawImage(im, x + (w - im.width*e)/2, y, im.width*e, im.height*e);
+    var e = w / im.width;
+    var ah = im.height * e;
+    if(ah < h - 0.5){
+      g.fillStyle = corDaBase(im);
+      g.fillRect(x, y + ah, w, h - ah);
+    }
+    g.drawImage(im, x, y, w, ah);
   }
   g.restore();
 }
@@ -891,7 +920,7 @@ function inclinado(g, x, y, w, h, ang, desenha){
 }
 
 /* ---- monta a cena e devolve o canvas pronto ---- */
-function montaMockup(cfg, escala, feito){
+function montaMockup(cfg, escala, feito, inclinar){
   var comApp = !!(cfg.appProprio && cfg.appProprio.ativo && cfg.appProprio.imagem);
   var tonsMock = derivar(cfg.cores.brand, cfg.cores.texto);
   var inkMock = (cfg.cores && cfg.cores.brandInk) || tonsMock.ink;
@@ -921,9 +950,12 @@ function montaMockup(cfg, escala, feito){
       var cheiaFrente = larguraFrente * 1.07, cheiaFundo = larguraFundo * 1.07;
       var alturaFrente = larguraFrente * (814/368) * 1.07;
       var alturaFundo  = larguraFundo  * (814/368) * 1.07;
-      var angFundo = -9 * Math.PI/180, angFrente = -4 * Math.PI/180;
+      /* o aparelho da frente é sempre reto: é nele que vai a tela do app do
+         parceiro, e inclinar a imagem dele atrapalha a leitura. A inclinação,
+         quando pedida, fica só no de trás. */
+      var angFundo = inclinar ? -9 * Math.PI/180 : 0, angFrente = 0;
       var xFundo = 0, yFundo = alturaFrente * 0.17;
-      var xFrente = cheiaFundo * 0.86, yFrente = 0;
+      var xFrente = cheiaFundo * (inclinar ? 0.86 : 0.78), yFrente = 0;
       var caixa = extremos([
         cantos(xFundo,  yFundo,  cheiaFundo,  alturaFundo,  angFundo),
         cantos(xFrente, yFrente, cheiaFrente, alturaFrente, angFrente)
@@ -1355,6 +1387,10 @@ function verEditor(cfg, idx){
     '<div class="mock-linha">'+
       '<div class="mock-caixa"><img id="mockTela" alt="Imagem do protótipo"></div>'+
       '<div class="mock-lado">'+
+        '<div class="escolha esconde" id="mockEstilo">'+
+          '<button type="button" class="b mini on" data-mock="reto">Os dois retos</button>'+
+          '<button type="button" class="b mini" data-mock="inclinado">De trás inclinado</button>'+
+        '</div>'+
         '<div class="rodape-acoes"><button class="b" id="btMockPng">Baixar PNG</button></div>'+
         '<p class="dica" style="margin:0">Fundo transparente, em tamanho grande — dá para '+
         'colocar em cima de qualquer cor de slide.</p>'+
@@ -1499,7 +1535,7 @@ function ligarEditor(){
   $('btQrPng').onclick = function(){ qrBaixaPNG(linkAtual(), 'qr-' + (rascunho.slug||'cliente')); };
 
   /* --- imagem do protótipo, com um ou dois aparelhos --- */
-  var mockPendente = null;
+  var mockPendente = null, mockInclinado = false;
   function pintaMock(){
     var alvo = $('mockTela'); if(!alvo) return;
     clearTimeout(mockPendente);
@@ -1509,20 +1545,33 @@ function ligarEditor(){
            imagem não carregou, e a tela dá um pulo quando ela chega */
         alvo.width = c.width; alvo.height = c.height;
         alvo.src = c.toDataURL('image/png');     /* ver a nota em pintaQR */
+        /* a escolha de estilo só faz sentido quando há dois aparelhos */
+        $('mockEstilo').classList.toggle('esconde', !doisAparelhos);
         $('mockDica').textContent = doisAparelhos
-          ? 'Dois aparelhos: a home do app do cliente na frente e o portal com a marca atrás. PNG sem fundo, pronto para proposta, e-mail e apresentação.'
+          ? 'Dois aparelhos: a home do app do cliente na frente e o portal com a marca atrás. A tela do app entra na largura cheia, sem corte nos lados. PNG sem fundo, pronto para proposta, e-mail e apresentação.'
           : 'O portal com a marca do cliente. PNG sem fundo, pronto para proposta, e-mail e apresentação.';
-      });
+      }, mockInclinado);
     }, 250);
   }
   pintaMock();
+  [].forEach.call(document.querySelectorAll('#mockEstilo [data-mock]'), function(bt){
+    bt.onclick = function(){
+      mockInclinado = this.getAttribute('data-mock') === 'inclinado';
+      [].forEach.call(document.querySelectorAll('#mockEstilo [data-mock]'), function(o){
+        o.classList.toggle('on', o === bt);
+      });
+      pintaMock();
+    };
+  });
   $('btMockPng').onclick = function(){
-    var bt = this, antes = bt.textContent;
+    var bt = this, antes = bt.textContent, torto = mockInclinado;
     bt.textContent = 'Gerando…'; bt.disabled = true;
-    montaMockup(rascunho, 2.4, function(c){          /* o dobro e meio, para impresso */
-      baixa('mockup-' + (rascunho.slug || 'cliente') + '.png', c.toDataURL('image/png'));
+    montaMockup(rascunho, 2.4, function(c, doisAparelhos){   /* o dobro e meio, para impresso */
+      var nome = 'mockup-' + (rascunho.slug || 'cliente') +
+                 (doisAparelhos && torto ? '-inclinado' : '') + '.png';
+      baixa(nome, c.toDataURL('image/png'));
       bt.textContent = antes; bt.disabled = false;
-    });
+    }, torto);
   };
   $('btQrSvg').onclick = function(){ qrBaixaSVG(linkAtual(), 'qr-' + (rascunho.slug||'cliente')); };
 
