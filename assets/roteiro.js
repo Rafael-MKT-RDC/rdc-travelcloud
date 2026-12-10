@@ -68,6 +68,10 @@ var HOSPEDAGEM = [
 ];
 
 var PASSAGENS = [
+  /* Entre os dois blocos o protótipo é recarregado, e num cliente com app
+     próprio isso devolve a tela do app, não a home. Sem este passo, todo
+     seletor daqui para baixo procura coisa que não está na tela. */
+  { app: true },
   { pausa: 455 },
   { toque: '[data-cat="aereo"]' },
   { pausa: 455 },
