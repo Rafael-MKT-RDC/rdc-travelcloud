@@ -1007,8 +1007,24 @@ function suporteEstudio(){
     return { ok:false, porque:'Este navegador não sabe gravar a tela. Use Chrome, Edge ou Brave.' };
   var tipo = TIPOS_VIDEO.filter(function(t){ return MediaRecorder.isTypeSupported(t); })[0];
   if(!tipo) return { ok:false, porque:'Este navegador não sabe gravar vídeo.' };
-  if(!window.TCRoteiro) return { ok:false, porque:'O roteiro do vídeo não carregou. Recarregue a página.' };
   return { ok:true, tipo:tipo, mp4: tipo.indexOf('video/mp4') === 0 };
+}
+
+/* O roteiro vive num arquivo à parte, compartilhado com o render de bancada.
+   Se a página foi aberta antes dessa linha existir no HTML — ou se um cache
+   antigo a serviu sem ela — busca o arquivo na hora, em vez de desistir. */
+function garantirRoteiro(){
+  if(window.TCRoteiro) return Promise.resolve(window.TCRoteiro);
+  return new Promise(function(ok, falhou){
+    var s = document.createElement('script');
+    s.src = '/assets/roteiro.js?v=' + Date.now();
+    s.onload = function(){
+      if(window.TCRoteiro) ok(window.TCRoteiro);
+      else falhou(new Error('o roteiro carregou mas veio vazio'));
+    };
+    s.onerror = function(){ falhou(new Error('não consegui carregar o roteiro do vídeo')); };
+    document.head.appendChild(s);
+  });
 }
 
 /* espera o protótipo terminar de desenhar dentro do iframe */
@@ -1793,7 +1809,15 @@ function ligarEditor(){
   $('btVidGerar').onclick = function(){
     var s = suporteEstudio();
     if(!s.ok){ aviso2(s.porque, 'ruim'); return; }
-    gravarVideo(s);
+    var bt = this, antes = bt.textContent;
+    bt.disabled = true; bt.textContent = 'Preparando…';
+    garantirRoteiro().then(function(){
+      bt.disabled = false; bt.textContent = antes;
+      gravarVideo(s);
+    }, function(e){
+      bt.disabled = false; bt.textContent = antes;
+      aviso2(e.message + '. Recarregue a página e tente de novo.','ruim');
+    });
   };
 
   function gravarVideo(s){
