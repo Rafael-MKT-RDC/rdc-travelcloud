@@ -23,6 +23,16 @@ const RAIZ = path.dirname(fileURLToPath(import.meta.url));
 const PORTA = process.env.PORT || 3000;
 const app = express();
 
+/* Rede de segurança: um defeito no render de vídeo já derrubou o processo
+   inteiro uma vez, e com ele a plataforma toda. Nada rodando em segundo plano
+   pode ter esse poder — o erro é registrado e o site continua de pé. */
+process.on('unhandledRejection', (e) => {
+  console.error('promessa rejeitada sem tratamento (o site segue de pé):', e);
+});
+process.on('uncaughtException', (e) => {
+  console.error('exceção sem tratamento (o site segue de pé):', e);
+});
+
 app.disable('x-powered-by');
 /* sem o teto de 4,5 MB que a Vercel impõe no corpo da requisição */
 app.use(express.json({ limit: '64mb' }));
