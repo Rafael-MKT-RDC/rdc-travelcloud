@@ -1298,11 +1298,20 @@ function caixaVideoHTML(o){
         '<video id="'+p+'Tela" preload="metadata" controls playsinline></video></div>'+
       '<div class="vid-lado">'+
         '<div class="rodape-acoes">'+
-          '<button class="b forte" id="bt'+p+'Gerar">Gerar vídeo</button>'+
-          (o.comGif
-            ? '<button class="b'+(o.tem?'':' esconde')+'" id="bt'+p+'Gif">Baixar GIF</button>'
-            : '')+
-          '<button class="b'+(o.tem?'':' esconde')+'" id="bt'+p+'Baixar">Baixar MP4</button>'+
+          /* Com vídeo pronto, baixar é a ação principal e ganha o azul; gerar
+             de novo vira secundária. Com mais de um formato, um botão só, com
+             um menuzinho — três botões lado a lado viravam ruído. */
+          '<div class="vid-baixar'+(o.tem?'':' esconde')+'" id="'+p+'Baixo">'+
+            '<button class="b forte" id="bt'+p+'Baixar">'+
+              (o.comGif ? 'Baixar <span class="seta">▾</span>' : 'Baixar MP4')+'</button>'+
+            (o.comGif
+              ? '<div class="vid-menu esconde" id="'+p+'Menu">'+
+                  '<button type="button" data-f="gif">GIF <i>sem fundo</i></button>'+
+                  '<button type="button" data-f="mp4">MP4 <i>fundo branco</i></button>'+
+                '</div>'
+              : '')+
+          '</div>'+
+          '<button class="b'+(o.tem?'':' forte')+'" id="bt'+p+'Gerar">Gerar vídeo</button>'+
         '</div>'+
         '<div class="vid-andamento esconde" id="'+p+'Andamento">'+
           '<div class="vid-barra"><i id="'+p+'Prog"></i></div>'+
@@ -1647,7 +1656,7 @@ function ligarEditor(){
   function ligarCaixaVideo(o){
     var p = o.pre, marca = null, tmr = null, pedindo = false;
     var elGerar = $('bt' + p + 'Gerar'), elBaixar = $('bt' + p + 'Baixar');
-    var elGif = o.campoGif ? $('bt' + p + 'Gif') : null;
+    var elBaixo = $(p + 'Baixo'), elMenu = $(p + 'Menu');
 
     /* O arquivo no Blob mantém sempre o mesmo endereço quando é gerado de
        novo, e vem com cache de um ano. Sem esta marca de data, o navegador
@@ -1663,8 +1672,14 @@ function ligarEditor(){
     function pinta(){
       var tem = !!rascunho[o.campo], tela = $(p + 'Tela'), alvo = url();
       $(p + 'Caixa').classList.toggle('esconde', !tem);
-      elBaixar.classList.toggle('esconde', !tem);
-      if(elGif) elGif.classList.toggle('esconde', !rascunho[o.campoGif]);
+      elBaixo.classList.toggle('esconde', !tem);
+      elGerar.classList.toggle('forte', !tem);
+      if(elMenu){
+        var g = elMenu.querySelector('[data-f="gif"]');
+        /* o GIF só existe depois de uma geração nova: quem tem vídeo antigo
+           vê o menu sem ele, em vez de um botão que não baixa nada */
+        if(g) g.classList.toggle('esconde', !rascunho[o.campoGif]);
+      }
       if(tem && tela.getAttribute('src') !== alvo){ tela.setAttribute('src', alvo); tela.load(); }
       if(!tem){ tela.removeAttribute('src'); tela.load(); }
     }
@@ -1677,44 +1692,44 @@ function ligarEditor(){
     }
 
     /* O Blob fica em outro domínio, e o atributo download é ignorado entre
-       domínios — o navegador abriria o vídeo numa aba. Por isso busca o
+       domínios — o navegador abriria o arquivo numa aba. Por isso busca o
        arquivo e entrega por object URL, que baixa de verdade. */
-    elBaixar.onclick = function(){
-      var bt = this, antes = bt.textContent;
-      if(!rascunho[o.campo]) return;
-      bt.textContent = 'Baixando…'; bt.disabled = true;
-      function solta(){ bt.textContent = antes; bt.disabled = false; }
-      fetch(url()).then(function(r){
-        if(!r.ok) throw new Error('resposta ' + r.status);
-        return r.blob();
-      }).then(function(b){
-        var u = URL.createObjectURL(b);
-        baixa(o.arquivo + '-' + (rascunho.slug || 'cliente') + '.mp4', u);
-        setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
-        solta();
-      }).catch(function(){
-        window.open(url(), '_blank');   /* último recurso: abre numa aba */
-        solta();
-      });
-    };
-
-    /* o GIF vem do mesmo trabalho e mora ao lado do MP4 */
-    if(elGif) elGif.onclick = function(){
-      var bt = this, antes = bt.textContent, end = rascunho[o.campoGif];
+    function baixarFormato(ext){
+      var end = ext === 'gif' ? rascunho[o.campoGif] : rascunho[o.campo];
       if(!end) return;
       if(marca) end += (end.indexOf('?') < 0 ? '?' : '&') + 'v=' + encodeURIComponent(marca);
-      bt.textContent = 'Baixando…'; bt.disabled = true;
-      function solta(){ bt.textContent = antes; bt.disabled = false; }
+      var antes = elBaixar.innerHTML;
+      elBaixar.textContent = 'Baixando…'; elBaixar.disabled = true;
+      function solta(){ elBaixar.innerHTML = antes; elBaixar.disabled = false; }
       fetch(end).then(function(r){
         if(!r.ok) throw new Error('resposta ' + r.status);
         return r.blob();
       }).then(function(b){
         var u = URL.createObjectURL(b);
-        baixa(o.arquivo + '-' + (rascunho.slug || 'cliente') + '.gif', u);
+        baixa(o.arquivo + '-' + (rascunho.slug || 'cliente') + '.' + ext, u);
         setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
         solta();
-      }).catch(function(){ window.open(end, '_blank'); solta(); });
+      }).catch(function(){
+        window.open(end, '_blank');   /* último recurso: abre numa aba */
+        solta();
+      });
+    }
+
+    function fecharMenu(){ if(elMenu) elMenu.classList.add('esconde'); }
+
+    elBaixar.onclick = function(e){
+      if(!elMenu) return baixarFormato('mp4');
+      e.stopPropagation();
+      elMenu.classList.toggle('esconde');
     };
+    if(elMenu){
+      [].forEach.call(elMenu.querySelectorAll('[data-f]'), function(bt){
+        bt.onclick = function(){ fecharMenu(); baixarFormato(this.getAttribute('data-f')); };
+      });
+      /* clicar fora fecha: um menuzinho que fica aberto atrapalha mais do que
+         ajuda */
+      document.addEventListener('click', fecharMenu);
+    }
 
     function olhar(primeira){
       if(!rascunho.slug) return;
