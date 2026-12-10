@@ -1423,23 +1423,21 @@ function verEditor(cfg, idx){
       '<div class="vid-caixa'+(cfg.video?'':' esconde')+'" id="vidCaixa">'+
         '<video id="vidTela" preload="metadata" controls playsinline></video></div>'+
       '<div class="vid-lado">'+
+        '<div class="rodape-acoes">'+
+          '<button class="b forte" id="btVidGerar">Gerar vídeo</button>'+
+          '<button class="b'+(cfg.video?'':' esconde')+'" id="btVidBaixar">Baixar MP4</button>'+
+        '</div>'+
+        '<div class="vid-andamento esconde" id="vidAndamento">'+
+          '<div class="vid-barra"><i id="vidProg"></i></div>'+
+          '<p class="dica" id="vidEstado" style="margin:0"></p>'+
+        '</div>'+
         '<div class="escolha'+(cfg.video?'':' esconde')+'" id="vidVel">'+
           '<button type="button" class="b mini on" data-vel="1">1×</button>'+
           '<button type="button" class="b mini" data-vel="1.5">1,5×</button>'+
           '<button type="button" class="b mini" data-vel="2">2×</button>'+
         '</div>'+
-        '<div class="rodape-acoes">'+
-          '<button class="b forte" id="btVidGerar">Gerar vídeo</button>'+
-          '<button class="b'+(cfg.video?'':' esconde')+'" id="btVidBaixar">Baixar MP4</button></div>'+
-        '<p class="dica" id="vidEstado" style="margin:0;min-height:18px"></p>'+
-        '<label class="solta" id="zonaVid">'+
-          '<b id="vidRotulo">'+(cfg.video?'Trocar o vídeo':'Clique ou arraste o MP4')+'</b>'+
-          '<small>MP4 de até 4 MB</small>'+
-          '<input type="file" id="fVid" accept="video/mp4,video/*"></label>'+
-        '<button class="b mini perigo'+(cfg.video?'':' esconde')+'" id="btTiraVid">Remover vídeo</button>'+
         '<p class="dica" style="margin:0">A velocidade vale para assistir aqui. '+
-        'O download entrega o arquivo como ele foi gerado. O campo acima serve para '+
-        'subir um MP4 à mão, se precisar.</p>'+
+        'O download entrega o arquivo como ele foi gerado.</p>'+
       '</div>'+
     '</div></div>'+
 
@@ -1630,8 +1628,6 @@ function ligarEditor(){
     $('vidCaixa').classList.toggle('esconde', !tem);
     $('vidVel').classList.toggle('esconde', !tem);
     $('btVidBaixar').classList.toggle('esconde', !tem);
-    $('btTiraVid').classList.toggle('esconde', !tem);
-    $('vidRotulo').textContent = tem ? 'Trocar o vídeo' : 'Clique ou arraste o MP4';
     if(tem && tela.getAttribute('src') !== rascunho.video){
       tela.setAttribute('src', rascunho.video);
       tela.playbackRate = velAtual;
@@ -1656,10 +1652,6 @@ function ligarEditor(){
      e entrega por object URL, que baixa de verdade. */
   $('btVidBaixar').onclick = function(){
     var bt = this, antes = bt.textContent;
-    if(videoLocal){                       /* gravado agora e ainda não guardado */
-      baixa('prototipo-' + (rascunho.slug || 'cliente') + '.mp4', videoLocal);
-      return;
-    }
     if(!rascunho.video) return;
     bt.textContent = 'Baixando…'; bt.disabled = true;
     function solta(){ bt.textContent = antes; bt.disabled = false; }
@@ -1677,35 +1669,15 @@ function ligarEditor(){
     });
   };
 
-  function receberVideo(f){
-    if(!f) return;
-    if(!/^video\//.test(f.type || '')){
-      aviso2('Esse arquivo não é um vídeo. Envie o MP4.','ruim'); return;
-    }
-    if(f.size > 4 * 1024 * 1024){
-      aviso2('Vídeo de ' + (f.size/1048576).toFixed(1) + ' MB. O limite de envio é 4 MB — '+
-             'peça uma versão mais curta ou mais comprimida.','ruim');
-      return;
-    }
-    aviso2('Enviando o vídeo…','info');
-    var fr = new FileReader();
-    fr.onload = function(){
-      pedir('/api/arquivo', {method:'POST', body: JSON.stringify({nome: f.name, dados: fr.result})})
-        .then(function(d){
-          rascunho.video = d.url; pintaVideo();
-          estadoVideo('Enviado à mão.');
-          aviso2('Vídeo guardado. Salve o protótipo para valer para todo mundo.','bom');
-        })
-        /* sem embutir o arquivo no cadastro: dois megabytes em base64 dentro
-           do registro do cliente quebrariam o salvamento */
-        .catch(function(e){ aviso2('Não consegui subir o vídeo: ' + (e.message||'falhou') + '.','ruim'); });
-    };
-    fr.readAsDataURL(f);
-  }
-  /* --- pedir o vídeo à esteira e esperar ficar pronto --- */
-  var videoLocal = null, tmrVideo = null, pedindo = false;
+  /* --- pedir o vídeo à esteira e acompanhar --- */
+  var tmrVideo = null, pedindo = false;
 
-  function estadoVideo(txt){ var e = $('vidEstado'); if(e) e.textContent = txt || ''; }
+  function estadoVideo(txt, pct){
+    var e = $('vidEstado'), caixa = $('vidAndamento'), barra = $('vidProg');
+    if(e) e.textContent = txt || '';
+    if(caixa) caixa.classList.toggle('esconde', !txt);
+    if(barra && pct != null) barra.style.width = Math.max(1, Math.min(100, pct)) + '%';
+  }
 
   function olharEsteira(primeira){
     if(!rascunho.slug) return;
@@ -1715,30 +1687,41 @@ function ligarEditor(){
         var novo = d.video.url !== rascunho.video;
         rascunho.video = d.video.url;
         pintaVideo();
-        estadoVideo('Pronto · ' + (d.video.bytes ? (d.video.bytes/1048576).toFixed(1)+' MB' : ''));
+        estadoVideo('');
         $('btVidGerar').disabled = false;
         $('btVidGerar').textContent = 'Gerar de novo';
-        if(novo && !primeira) aviso2('Vídeo pronto. Salve o protótipo para ele valer para todo mundo.','bom');
+        if(novo && !primeira)
+          aviso2('Vídeo pronto. Salve o protótipo para ele valer para todo mundo.','bom');
+        return;
+      }
+      if(d.falha){
+        clearTimeout(tmrVideo); pedindo = false;
+        $('btVidGerar').disabled = false;
+        $('btVidGerar').textContent = 'Tentar de novo';
+        estadoVideo('');
+        if(!primeira) aviso2('A geração falhou: ' + d.falha,'ruim');
         return;
       }
       if(d.gerando){
         pedindo = true;
         $('btVidGerar').disabled = true;
         $('btVidGerar').textContent = 'Gerando…';
-        var min = Math.max(0, Math.round((Date.now() - new Date(d.gerando.desde)) / 60000));
-        estadoVideo('A esteira está gerando' + (min ? ' há ' + min + ' min' : '') + '. Pode fechar a página.');
-        tmrVideo = setTimeout(olharEsteira, 12000);
+        var seg = Math.max(0, Math.round((Date.now() - new Date(d.gerando.desde)) / 1000));
+        var quanto = seg < 60 ? seg + 's' : Math.round(seg/60) + ' min';
+        estadoVideo((d.gerando.fase || 'preparando') + ' · ' + quanto + ' · pode fechar a página',
+                    d.gerando.pct);
+        tmrVideo = setTimeout(olharEsteira, 4000);   /* a barra precisa andar */
         return;
       }
-      if(pedindo){                      /* pedi agora: a esteira leva alguns segundos para aparecer */
-        tmrVideo = setTimeout(olharEsteira, 8000);
+      if(pedindo){            /* pedi agora: a esteira leva alguns segundos para aparecer */
+        tmrVideo = setTimeout(olharEsteira, 4000);
         return;
       }
       $('btVidGerar').disabled = false;
-      if(!primeira) estadoVideo('Ainda não há vídeo para este cliente.');
-    }).catch(function(e){
+      if(!primeira) estadoVideo('');
+    }).catch(function(){
       $('btVidGerar').disabled = false;
-      if(!primeira) estadoVideo('Não consegui consultar: ' + (e.message||'falhou'));
+      if(!primeira) estadoVideo('');
     });
   }
 
@@ -1751,14 +1734,13 @@ function ligarEditor(){
     }
     var bt = this;
     bt.disabled = true; bt.textContent = 'Pedindo…';
-    estadoVideo('');
     pedirVideo(rascunho.slug).then(function(){
       pedindo = true;
       bt.textContent = 'Gerando…';
-      estadoVideo('Pedido enviado. Leva uns 3 minutos — pode fechar a página e voltar depois.');
-      aviso2('A esteira começou a gerar o vídeo. Leva uns 3 minutos; você pode sair daqui '+
-             'e voltar depois, que ele aparece sozinho nesta caixa.','bom');
-      clearTimeout(tmrVideo); tmrVideo = setTimeout(olharEsteira, 10000);
+      estadoVideo('preparando · pode fechar a página', 1);
+      aviso2('Começou a gerar. Leva uns 3 minutos; você pode sair daqui e voltar depois, '+
+             'que o vídeo aparece sozinho nesta caixa.','bom');
+      clearTimeout(tmrVideo); tmrVideo = setTimeout(olharEsteira, 4000);
     }).catch(function(e){
       bt.disabled = false; bt.textContent = 'Gerar vídeo';
       aviso2(e.message || 'Não consegui acionar a esteira.','ruim');
@@ -1767,17 +1749,6 @@ function ligarEditor(){
 
   if(rascunho.slug && editando !== null) olharEsteira(true);
 
-  $('fVid').onchange = function(){ receberVideo(this.files[0]); this.value = ''; };
-  $('zonaVid').addEventListener('dragover', function(e){ e.preventDefault(); this.classList.add('sobre'); });
-  $('zonaVid').addEventListener('dragleave', function(){ this.classList.remove('sobre'); });
-  $('zonaVid').addEventListener('drop', function(e){
-    e.preventDefault(); this.classList.remove('sobre');
-    receberVideo(e.dataTransfer.files[0]);
-  });
-  $('btTiraVid').onclick = function(){
-    rascunho.video = null; pintaVideo();
-    aviso2('Vídeo removido. Salve para valer para todo mundo.','info');
-  };
 
   $('fNome').oninput = function(){
     rascunho.cliente = this.value;
