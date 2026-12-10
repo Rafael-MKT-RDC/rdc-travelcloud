@@ -67,15 +67,22 @@ export async function gerar(opcoes) {
      quadros atrasados. A segunda: uma foto que falha não pode derrubar nada;
      ela é pulada, e só uma sequência longa de falhas é tratada como erro. */
   let n = 0, parar = false, pausado = false, dormindo = false, falhasSeguidas = 0;
+  /* Quanto tempo de relógio a captura passou de fato fotografando (fora a
+     pausa do recarregar, que é um corte). É com isso que se descobre quantos
+     quadros por segundo a máquina alcançou. */
+  let msGravados = 0, desde = 0;
   async function capturar() {
     let t0 = Date.now();
+    desde = t0;
     while (!parar) {
       if (pausado) {
+        if (desde) { msGravados += Date.now() - desde; desde = 0; }
         dormindo = true;                        /* avisa que a foto em voo já terminou */
         await new Promise(r => setTimeout(r, 30));
         t0 = Date.now() - n * (1000 / FPS);     /* reancora o relógio */
         continue;
       }
+      if (!desde) desde = Date.now();
       dormindo = false;
       const falta = t0 + n * (1000 / FPS) - Date.now();
       if (falta > 2) await new Promise(r => setTimeout(r, falta));
@@ -94,6 +101,7 @@ export async function gerar(opcoes) {
         await new Promise(r => setTimeout(r, 40));
       }
     }
+    if (desde) { msGravados += Date.now() - desde; desde = 0; }
   }
 
   async function bloco(qual) {
@@ -152,16 +160,23 @@ export async function gerar(opcoes) {
   if (n < FPS * 10) throw new Error(`gravação curta demais: só ${n} quadros`);
 
   aviso({ fase: 'juntando os quadros', pct: 92 });
+  /* Numa máquina mais lenta o laço não alcança os 25 quadros por segundo, e
+     montar o filme a 25 o faz correr mais depressa do que a jornada aconteceu
+     — era a diferença entre os 45s gerados aqui e os 34s da Railway. Então o
+     filme é montado na cadência que a máquina realmente entregou, e só a
+     saída é normalizada em 25 (o ffmpeg repete quadros). */
+  const fpsReal = msGravados > 0 ? n / (msGravados / 1000) : FPS;
+  const fpsEntrada = Math.min(FPS, Math.max(5, fpsReal));
   const mp4 = path.join(SAIDA, `prototipo-${SLUG}.mp4`);
-  await roda('ffmpeg', ['-v', 'error', '-y', '-framerate', String(FPS),
+  await roda('ffmpeg', ['-v', 'error', '-y', '-framerate', fpsEntrada.toFixed(3),
     '-i', path.join(quadros, '%05d.png'),
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-preset', 'slow',
-    '-movflags', '+faststart', mp4]);
+    '-r', String(FPS), '-movflags', '+faststart', mp4]);
   /* TC_GUARDA_QUADROS=1 preserva os PNGs: serve para conferir se a captura
      ficou contínua quando algo sair estranho */
   if (!process.env.TC_GUARDA_QUADROS) fs.rmSync(quadros, { recursive: true, force: true });
 
-  return { mp4, bytes: fs.statSync(mp4).size, segundos: n / FPS, largura: LARG, altura: ALT, avisos };
+  return { mp4, bytes: fs.statSync(mp4).size, segundos: n / fpsEntrada, quadros: n, fps: Number(fpsEntrada.toFixed(2)), largura: LARG, altura: ALT, avisos };
 }
 
 /* --- linha de comando: node tools/gerar-video.mjs <slug> [--base ...] --- */
