@@ -191,7 +191,29 @@ function Estudio(doc, opcoes){
   this.aoAndar = opcoes.aoAndar || function(){};
   this.erros = [];
   this.parar = false;
+  /* Relógio fixo: em vez de andar com o tempo do mundo, o filme anda de
+     quadro em quadro e espera a foto de cada um. Assim o resultado não
+     depende de a máquina estar rápida ou devagar — na Railway, que é mais
+     lenta que a bancada, o filme em tempo real repetia quadros e dava a
+     sensação de travada. O filme da navegação continua em tempo real. */
+  this.fixo = !!opcoes.fixo;
+  this.fps = opcoes.fps || 25;
+  this.anims = [];
 }
+
+/* Empurra todas as animações vivas um quadro para a frente e devolve o
+   controle a quem está fotografando. */
+Estudio.prototype.umQuadro = function(){
+  var dt = 1000 / this.fps, vivas = [];
+  for(var i = 0; i < this.anims.length; i++){
+    var a = this.anims[i];
+    a.t += dt;
+    var f = Math.min(1, a.t / a.dur);
+    a.passo(f);
+    if(f >= 1) a.pronto(); else vivas.push(a);
+  }
+  this.anims = vivas;
+};
 
 /* Encurta só as pausas de leitura e as rolagens. O anel de toque e as
    transições do próprio protótipo ficam na velocidade natural, senão o filme
@@ -200,7 +222,10 @@ function Estudio(doc, opcoes){
 Estudio.prototype.ritmo = function(d){
   return Math.round(d / (d >= 1200 ? Math.min(this.vel, 1.15) : this.vel));
 };
-Estudio.prototype.espera = function(d){ return dorme(this.ritmo(d)); };
+Estudio.prototype.espera = function(d){
+  if(this.fixo) return this.animar(this.ritmo(d), function(){});
+  return dorme(this.ritmo(d));
+};
 Estudio.prototype.rolo = function(){
   return this.d.getElementById('scr') || this.d.scrollingElement;
 };
@@ -241,6 +266,12 @@ Estudio.prototype.apagarAnel = function(){ if(this.anel) this.anel.caixa.style.o
 /* anima com requestAnimationFrame: a gravação de tela lê o que está pintado */
 Estudio.prototype.animar = function(dur, passo){
   var jan = this.jan, eu = this;
+  if(this.fixo){
+    return new Promise(function(pronto){
+      if(eu.parar || dur <= 0){ passo(1); return pronto(); }
+      eu.anims.push({ t: 0, dur: dur, passo: passo, pronto: pronto });
+    });
+  }
   return new Promise(function(pronto){
     var t0 = jan.performance.now();
     (function quadro(agora){
@@ -372,7 +403,9 @@ function sombraDoCorpo(){
   var tons = ['#101D30','#0E1A2B','#0C1726','#0A1422','#091220','#08101C','#070E18'],
       fora = [], d = 3;
   for(var i = 0; i < tons.length; i++){ fora.push('0 ' + d + 'px 0 ' + tons[i]); d += 3; }
-  fora.push('0 26px 44px rgba(14,26,43,.34)');   /* a sombra no fundo branco */
+  /* sem sombra no chão de propósito: o GIF aprovado é um recorte limpo do
+     aparelho, e num GIF a transparência é tudo ou nada — uma sombra desfocada
+     viraria uma mancha de borda dura sobre o fundo de quem usar */
   return fora.join(',');
 }
 
