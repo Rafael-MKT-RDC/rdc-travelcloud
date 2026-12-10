@@ -288,6 +288,15 @@ node tools/gerar-video.mjs <apelido> --filme prime \
 - **A Vercel e a Railway servem o mesmo cadastro.** Enquanto as duas estiverem
   no ar, uma mudança de comportamento precisa valer nas duas.
 - **`sleepApplication` está ligado na Railway**: a primeira visita depois de um
-  tempo parado demora. A cutucada do item anterior cobre o render, não a visita.
+  tempo parado demora. Medido em 10/12/2026, com o serviço dormindo de verdade:
+  **2,9 s na primeira visita**, 0,2 s nas seguintes — o pedido não é recusado,
+  ele espera o serviço subir. A cutucada do item anterior cobre o render, não a
+  visita.
+
+  Ficou combinado desligar o sono quando a conta virar paga, **medindo antes
+  quanto custa ficar sempre de pé**. O consumo parado é de uns 0,044 GB de
+  memória e CPU zerada; sempre ligado, isso dá por volta de 32 GB-hora por mês,
+  e o preço por GB-hora está no plano. Com o sono ligado, só se paga o tempo
+  acordado.
 - **512 MB é o teto do plano**. Com um plano maior esse aperto some e o render
   fica mais folgado.
