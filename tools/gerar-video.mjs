@@ -36,6 +36,9 @@ export async function gerar(opcoes) {
   const BASE = String(opcoes.base || process.env.TC_BASE || 'http://127.0.0.1:' + (process.env.PORT || 3000)).replace(/\/$/, '');
   const VEL = Number(opcoes.vel || 1.5);
   const SAIDA = opcoes.saida || path.join(RAIZ, 'saida-video', SLUG);
+  /* avisa quem chamou em que pé está: a barra do editor sai daqui, não de um
+     palpite de tempo */
+  const aviso = opcoes.aoProgresso || function(){};
 
   const quadros = path.join(SAIDA, 'quadros');
   fs.rmSync(SAIDA, { recursive: true, force: true });
@@ -118,8 +121,18 @@ export async function gerar(opcoes) {
      derrubaria o processo inteiro do servidor */
   let erroDaCaptura = null;
   let emCurso = null;
+  let relogio = null;   /* limpo no finally: um erro no meio deixaria o timer solto */
   try {
+    aviso({ fase: 'abrindo o protótipo', pct: 2 });
     await abrir();
+    /* quantos quadros o filme inteiro deve ter, para a barra ser honesta */
+    const esperado = Math.max(1, Math.round(await pag.evaluate(v => {
+      const R = window.TCRoteiro;
+      return (R.duracaoPrevista(R.HOSPEDAGEM, v) + R.duracaoPrevista(R.PASSAGENS, v) + 2600) / 1000 * 25;
+    }, VEL)));
+    relogio = setInterval(() => {
+      if (!parar) aviso({ fase: 'gravando a jornada', pct: Math.min(88, 4 + Math.round(n / esperado * 84)) });
+    }, 1500);
     emCurso = capturar().catch(e => { erroDaCaptura = e; parar = true; });
     await bloco('HOSPEDAGEM');
     await pausarCaptura();             /* não fotografa durante o recarregar */
@@ -130,6 +143,7 @@ export async function gerar(opcoes) {
     await emCurso;
   } finally {
     parar = true;
+    if (relogio) clearInterval(relogio);
     if (emCurso) await emCurso.catch(() => {});
     await nav.close().catch(() => {});
   }
@@ -137,6 +151,7 @@ export async function gerar(opcoes) {
 
   if (n < FPS * 10) throw new Error(`gravação curta demais: só ${n} quadros`);
 
+  aviso({ fase: 'juntando os quadros', pct: 92 });
   const mp4 = path.join(SAIDA, `prototipo-${SLUG}.mp4`);
   await roda('ffmpeg', ['-v', 'error', '-y', '-framerate', String(FPS),
     '-i', path.join(quadros, '%05d.png'),
