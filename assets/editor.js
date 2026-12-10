@@ -987,6 +987,83 @@ function montaMockup(cfg, escala, feito, inclinar){
   });
 }
 
+/* ============================================================
+   ESTÚDIO — grava o vídeo do protótipo dentro do próprio navegador.
+
+   O iframe da prévia é srcdoc, então é do mesmo domínio e dá para dirigir
+   o protótipo por dentro. A imagem sai de uma captura da própria aba,
+   recortada no retângulo do palco, e o MediaRecorder escreve MP4 direto —
+   o navegador tem H.264, não precisa de biblioteca nenhuma.
+
+   Grava em tempo real: 40 segundos de filme levam 40 segundos. Não há como
+   acelerar, a captura lê o que está pintado na tela.
+   ============================================================ */
+var TIPOS_VIDEO = ['video/mp4;codecs=avc1.42E01E', 'video/mp4',
+                   'video/webm;codecs=vp9', 'video/webm'];
+
+function suporteEstudio(){
+  if(typeof MediaRecorder === 'undefined' || !navigator.mediaDevices ||
+     typeof navigator.mediaDevices.getDisplayMedia !== 'function')
+    return { ok:false, porque:'Este navegador não sabe gravar a tela.' };
+  if(typeof window.CropTarget === 'undefined' && typeof window.RestrictionTarget === 'undefined')
+    return { ok:false, porque:'Este navegador não sabe recortar a gravação só no aparelho. '+
+                              'Use Chrome, Edge ou Brave.' };
+  var tipo = TIPOS_VIDEO.filter(function(t){ return MediaRecorder.isTypeSupported(t); })[0];
+  if(!tipo) return { ok:false, porque:'Este navegador não sabe gravar vídeo.' };
+  if(!window.TCRoteiro) return { ok:false, porque:'O roteiro do vídeo não carregou. Recarregue a página.' };
+  return { ok:true, tipo:tipo, mp4: tipo.indexOf('video/mp4') === 0 };
+}
+
+/* espera o protótipo terminar de desenhar dentro do iframe */
+function prontoNoFrame(fr){
+  return new Promise(function(ok, falhou){
+    var fim = Date.now() + 12000;
+    (function olha(){
+      var d = fr.contentDocument;
+      if(d && d.readyState === 'complete' &&
+         (d.querySelector('[data-cat]') || d.querySelector('.appscreen'))) return ok(d);
+      if(Date.now() > fim) return falhou(new Error('o protótipo não abriu a tempo'));
+      setTimeout(olha, 120);
+    })();
+  });
+}
+
+/* o mesmo enquadramento do render de bancada: fundo claro e o aparelho em
+   tamanho natural, sem o encolhimento que a prévia aplica */
+function prepararFrame(d){
+  var st = d.createElement('style');
+  st.textContent = 'html,body{background:#ECEDF2!important;margin:0;height:100%;'+
+    'display:flex;align-items:center;justify-content:center}.phone{transform:scale(1)!important}';
+  d.head.appendChild(st);
+}
+
+function pedirCaptura(palco){
+  return navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: 25 }, audio: false,
+    preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude'
+  }).then(function(fluxo){
+    var faixa = fluxo.getVideoTracks()[0];
+    var cfg = faixa.getSettings ? faixa.getSettings() : {};
+    if(cfg.displaySurface && cfg.displaySurface !== 'browser'){
+      fluxo.getTracks().forEach(function(t){ t.stop(); });
+      throw new Error('Escolha "Esta aba" na janela de compartilhamento.');
+    }
+    /* Recorta no palco. cropTo (Region Capture) é o que funciona: testei
+       restrictTo (Element Capture) e ele aceita o alvo mas não entrega quadro
+       nenhum — gravação de zero byte. Fica como segunda opção só por garantia.
+       Nada de applyConstraints aqui: ele reescala o recorte por conta própria
+       (um corte de 500x600 saiu 334x400). O palco já tem o tamanho certo. */
+    if(faixa.cropTo && window.CropTarget)
+      return window.CropTarget.fromElement(palco)
+        .then(function(a){ return faixa.cropTo(a); }).then(function(){ return fluxo; });
+    if(faixa.restrictTo && window.RestrictionTarget)
+      return window.RestrictionTarget.fromElement(palco)
+        .then(function(a){ return faixa.restrictTo(a); }).then(function(){ return fluxo; });
+    fluxo.getTracks().forEach(function(t){ t.stop(); });
+    throw new Error('Este navegador não recorta a gravação. Use Chrome, Edge ou Brave.');
+  });
+}
+
 /* ---------- documento da prévia ---------- */
 function montarDoc(cfg){
   var tc = {
@@ -1410,8 +1487,9 @@ function verEditor(cfg, idx){
           '<button type="button" class="b mini" data-vel="1.5">1,5×</button>'+
           '<button type="button" class="b mini" data-vel="2">2×</button>'+
         '</div>'+
-        '<div class="rodape-acoes'+(cfg.video?'':' esconde')+'" id="vidAcoes">'+
-          '<button class="b" id="btVidBaixar">Baixar MP4</button></div>'+
+        '<div class="rodape-acoes">'+
+          '<button class="b forte" id="btVidGerar">Gerar vídeo</button>'+
+          '<button class="b'+(cfg.video?'':' esconde')+'" id="btVidBaixar">Baixar MP4</button></div>'+
         '<label class="solta" id="zonaVid">'+
           '<b id="vidRotulo">'+(cfg.video?'Trocar o vídeo':'Clique ou arraste o MP4')+'</b>'+
           '<small>MP4 de até 4 MB</small>'+
@@ -1608,7 +1686,7 @@ function ligarEditor(){
     var tem = !!rascunho.video, tela = $('vidTela');
     $('vidCaixa').classList.toggle('esconde', !tem);
     $('vidVel').classList.toggle('esconde', !tem);
-    $('vidAcoes').classList.toggle('esconde', !tem);
+    $('btVidBaixar').classList.toggle('esconde', !tem);
     $('btTiraVid').classList.toggle('esconde', !tem);
     $('vidRotulo').textContent = tem ? 'Trocar o vídeo' : 'Clique ou arraste o MP4';
     if(tem && tela.getAttribute('src') !== rascunho.video){
@@ -1635,6 +1713,10 @@ function ligarEditor(){
      e entrega por object URL, que baixa de verdade. */
   $('btVidBaixar').onclick = function(){
     var bt = this, antes = bt.textContent;
+    if(videoLocal){                       /* gravado agora e ainda não guardado */
+      baixa('prototipo-' + (rascunho.slug || 'cliente') + '.mp4', videoLocal);
+      return;
+    }
     if(!rascunho.video) return;
     bt.textContent = 'Baixando…'; bt.disabled = true;
     function solta(){ bt.textContent = antes; bt.disabled = false; }
@@ -1676,6 +1758,187 @@ function ligarEditor(){
     };
     fr.readAsDataURL(f);
   }
+  /* --- gravar o vídeo aqui mesmo, no navegador de quem está usando --- */
+  $('btVidGerar').onclick = function(){
+    var s = suporteEstudio();
+    if(!s.ok){ aviso2(s.porque, 'ruim'); return; }
+    gravarVideo(s);
+  };
+
+  function gravarVideo(s){
+    var R = window.TCRoteiro;
+    var fluxo = null, rec = null, pedacos = [], palcoEl = null, estudio = null;
+    var cancelado = false, relogio = null;
+
+    var ov = document.createElement('div');
+    ov.className = 'estudio';
+    ov.innerHTML =
+      '<div class="est-cab"><b>Gravando o vídeo do protótipo</b>'+
+        '<span id="estPasso">preparando…</span>'+
+        '<button type="button" class="b mini" id="estParar">Cancelar</button></div>'+
+      '<div class="est-moldura" id="estMoldura">'+
+        '<div class="est-palco" id="estPalco"><iframe id="estFr" title="Gravação"></iframe></div>'+
+      '</div>'+
+      '<div class="est-barra"><i id="estProg"></i></div>'+
+      '<p class="est-nota">Deixe esta aba na frente até terminar. A gravação lê o que '+
+      'está pintado na tela, então ela acontece em tempo real.</p>';
+    document.body.appendChild(ov);
+
+    /* o palco precisa caber INTEIRO na janela: a captura recorta só a parte
+       visível, e um palco cortado vira um aparelho cortado no vídeo */
+    function ajustarPalco(){
+      var p = ov.querySelector('#estPalco'), m = ov.querySelector('#estMoldura');
+      var e = Math.min(1, (window.innerHeight - 96) / 904, (window.innerWidth - 24) / 804);
+      e = Math.max(0.3, e);
+      p.style.transform = 'scale(' + e + ')';
+      m.style.width = Math.floor(804 * e) + 'px';
+      m.style.height = Math.floor(904 * e) + 'px';
+      return e;
+    }
+    var escala = ajustarPalco();
+    window.addEventListener('resize', ajustarPalco);
+    var passo = ov.querySelector('#estPasso'), prog = ov.querySelector('#estProg');
+    palcoEl = ov.querySelector('#estPalco');
+    var fr = ov.querySelector('#estFr');
+
+    function diz(t){ passo.textContent = t; }
+    function fechar(){
+      cancelado = true;
+      if(estudio) estudio.parar = true;
+      clearInterval(relogio);
+      try{ if(rec && rec.state === 'recording') rec.stop(); }catch(e){}
+      if(fluxo) fluxo.getTracks().forEach(function(t){ t.stop(); });
+      window.removeEventListener('resize', ajustarPalco);
+      ov.remove();
+    }
+    ov.querySelector('#estParar').onclick = function(){ fechar(); aviso2('Gravação cancelada.','info'); };
+
+    var total = R.duracaoPrevista(R.HOSPEDAGEM, 1.5) + R.duracaoPrevista(R.PASSAGENS, 1.5) + 2600;
+
+    function abrirProto(){
+      fr.srcdoc = montarDoc(rascunho);
+      return prontoNoFrame(fr).then(function(d){ prepararFrame(d); return d; });
+    }
+
+    diz('preparando o protótipo…');
+    abrirProto().then(function(){
+      if(cancelado) return;
+      diz('aguardando a permissão de gravação…');
+      return pedirCaptura(palcoEl);
+    }).then(function(f){
+      if(cancelado || !f) return;
+      fluxo = f;
+      /* A taxa sai do orçamento, não do chute: o corpo de uma requisição na
+         Vercel para em 4,5 MB e o base64 infla 33%, então o arquivo precisa
+         ficar abaixo de ~3,2 MB. Mira em 2,7 MB para a duração prevista. */
+      var bits = Math.max(380000, Math.min(1400000,
+                 Math.round(2.7 * 8 * 1024 * 1024 / (total/1000))));
+      rec = new MediaRecorder(fluxo, { mimeType: s.tipo, videoBitsPerSecond: bits });
+      rec.ondataavailable = function(e){ if(e.data && e.data.size) pedacos.push(e.data); };
+      window.__diag = function(){ return { pedacos: pedacos.length,
+        bytes: pedacos.reduce(function(a,b){ return a+b.size; },0),
+        faixa: fluxo.getVideoTracks()[0].getSettings(),
+        estado: rec.state, tipo: s.tipo }; };
+      var fim = new Promise(function(ok){ rec.onstop = ok; });
+      rec.start(1000);
+
+      var t0 = Date.now();
+      setTimeout(function(){
+        if(!cancelado && rec.state === 'recording' && !pedacos.length){
+          fechar();
+          aviso2('A gravação não recebeu imagem. Confirme que escolheu "Esta aba" '+
+                 'na janela de compartilhamento e tente de novo.','ruim');
+        }
+      }, 3000);
+      relogio = setInterval(function(){
+        var f2 = Math.min(0.99, (Date.now()-t0)/total);
+        prog.style.width = (f2*100).toFixed(1)+'%';
+      }, 200);
+
+      function bloco(roteiro, nome){
+        diz(nome);
+        estudio = new R.Estudio(fr.contentDocument, { vel: 1.5 });
+        estudio.instalarAnel();
+        return estudio.rodar(roteiro).then(function(){ return estudio.erros; });
+      }
+
+      var avisos = [];
+      return bloco(R.HOSPEDAGEM, 'gravando: hospedagem')
+        .then(function(e){ avisos = avisos.concat(e);
+          if(cancelado) return;
+          diz('gravando: trocando de jornada');
+          return abrirProto();
+        })
+        .then(function(){ if(!cancelado) return bloco(R.PASSAGENS, 'gravando: passagens'); return []; })
+        .then(function(e){ avisos = avisos.concat(e || []);
+          clearInterval(relogio); prog.style.width = '100%';
+          diz('fechando o arquivo…');
+          rec.stop();
+          return fim.then(function(){ return avisos; });
+        });
+    }).then(function(avisos){
+      if(cancelado) return;
+      if(fluxo) fluxo.getTracks().forEach(function(t){ t.stop(); });
+      var arq = new Blob(pedacos, { type: s.tipo.split(';')[0] });
+      ov.remove();
+      if(avisos && avisos.length) aviso2('Gravou, mas com avisos: ' + avisos.join(' · '), 'ruim');
+      guardarGravacao(arq, s);
+    }).catch(function(e){
+      clearInterval(relogio);
+      if(fluxo) fluxo.getTracks().forEach(function(t){ t.stop(); });
+      ov.remove();
+      if(e && e.name === 'NotAllowedError') aviso2('Gravação cancelada: a permissão não foi dada.','info');
+      else aviso2('Não consegui gravar: ' + ((e && e.message) || 'falhou') + '.','ruim');
+    });
+  }
+
+  /* mostra na hora e tenta guardar no cadastro. O corpo de uma requisição na
+     Vercel para em 4,5 MB, e o base64 infla uns 33%: acima de ~3,2 MB o envio
+     não passa, então nesse caso o arquivo fica para baixar à mão. */
+  function guardarGravacao(arq, s){
+    var local = URL.createObjectURL(arq);
+    $('vidCaixa').classList.remove('esconde');
+    $('vidVel').classList.remove('esconde');
+    $('btVidBaixar').classList.remove('esconde');
+    $('vidTela').setAttribute('src', local);
+    var mb = (arq.size/1048576).toFixed(1);
+    if(!s.mp4){
+      aviso2('Seu navegador gravou em WebM, não em MP4. O arquivo ('+mb+' MB) está aí para baixar, '+
+             'mas não vou guardar como MP4 no cadastro.','ruim');
+      videoLocal = local; return;
+    }
+    if(arq.size > 3.2 * 1024 * 1024){
+      videoLocal = local;
+      aviso2('Vídeo gravado ('+mb+' MB), mas grande demais para o envio automático. '+
+             'Baixe o arquivo e envie pelo campo abaixo depois de comprimir.','ruim');
+      return;
+    }
+    aviso2('Vídeo gravado ('+mb+' MB). Guardando…','info');
+    var fr2 = new FileReader();
+    fr2.onload = function(){
+      pedir('/api/arquivo', {method:'POST', body: JSON.stringify({
+        nome: 'prototipo-' + (rascunho.slug || 'cliente') + '.mp4', dados: fr2.result })})
+        .then(function(d){
+          URL.revokeObjectURL(local); videoLocal = null;
+          rascunho.video = d.url; pintaVideo();
+          var t = $('vidTela');
+          t.onloadedmetadata = function(){
+            aviso2('Vídeo pronto e guardado — ' + t.videoWidth + '×' + t.videoHeight + ', ' +
+                   Math.round(t.duration) + 's, ' + mb + ' MB. ' +
+                   'Salve o protótipo para valer para todo mundo.','bom');
+          };
+          aviso2('Vídeo pronto e guardado. Salve o protótipo para valer para todo mundo.','bom');
+        })
+        .catch(function(e){
+          videoLocal = local;
+          aviso2('Gravou, mas não consegui guardar: ' + (e.message||'falhou') +
+                 '. Baixe o arquivo e envie pelo campo abaixo.','ruim');
+        });
+    };
+    fr2.readAsDataURL(arq);
+  }
+  var videoLocal = null;
+
   $('fVid').onchange = function(){ receberVideo(this.files[0]); this.value = ''; };
   $('zonaVid').addEventListener('dragover', function(e){ e.preventDefault(); this.classList.add('sobre'); });
   $('zonaVid').addEventListener('dragleave', function(){ this.classList.remove('sobre'); });
