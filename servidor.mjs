@@ -57,17 +57,29 @@ const trabalhos = new Map();
 app.all('/api/video', async (req, res) => {
   const { conferir, tokenDaRequisicao } = await import('file://' + path.join(RAIZ, 'api', '_estado.js'));
   if (!conferir(tokenDaRequisicao(req))) return res.status(401).json({ erro: 'Faça login para continuar.' });
-  const slug = String((req.method === 'POST' ? (req.body || {}).slug : req.query.slug) || '').trim();
+  const corpo = req.method === 'POST' ? (req.body || {}) : req.query;
+  const slug = String(corpo.slug || '').trim();
   if (!/^[a-z0-9-]{1,60}$/.test(slug)) return res.status(400).json({ erro: 'Apelido inválido.' });
+
+  /* Dois filmes por cliente, cada um com seu arquivo e seu trabalho:
+     a navegação (o sufixo vazio, que já estava no ar) e o do Prime. */
+  const filme = corpo.filme === 'prime' ? 'prime' : 'navegacao';
+  const arquivo = 'videos/' + slug + (filme === 'prime' ? '-prime' : '') + '.mp4';
+  const chave = slug + '|' + filme;
 
   if (req.method === 'GET') {
     let video = null;
     try {
       const { list } = await import('@vercel/blob');
-      const { blobs } = await list({ prefix: 'videos/' + slug + '.mp4', limit: 1 });
-      if (blobs && blobs[0]) video = { url: blobs[0].url, quando: blobs[0].uploadedAt, bytes: blobs[0].size };
+      const { blobs } = await list({ prefix: arquivo, limit: 2 });
+      /* confere o nome exato antes de aceitar: o prefixo é uma busca, não uma
+         igualdade, e um filme não pode devolver o arquivo do outro */
+      const lista = blobs || [];
+      const achado = lista.filter(b => b.pathname === arquivo)[0] ||
+                     (lista.length === 1 ? lista[0] : null);
+      if (achado) video = { url: achado.url, quando: achado.uploadedAt, bytes: achado.size };
     } catch (e) { /* sem token ou Blob fora do ar: segue sem vídeo */ }
-    const t = trabalhos.get(slug);
+    const t = trabalhos.get(chave);
     const gerando = t && t.estado === 'rodando'
       ? { desde: new Date(t.desde).toISOString(), fase: t.fase || 'preparando', pct: t.pct || 1 }
       : null;
@@ -77,11 +89,11 @@ app.all('/api/video', async (req, res) => {
 
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Use GET ou POST.' });
 
-  const jaRodando = trabalhos.get(slug);
+  const jaRodando = trabalhos.get(chave);
   if (jaRodando && jaRodando.estado === 'rodando')
     return res.status(200).json({ ok: true, jaRodando: true });
 
-  trabalhos.set(slug, { estado: 'rodando', desde: Date.now(), fase: 'preparando', pct: 1 });
+  trabalhos.set(chave, { estado: 'rodando', desde: Date.now(), fase: 'preparando', pct: 1 });
   res.status(200).json({ ok: true });
 
   /* em segundo plano: quem perguntar pelo GET descobre quando terminou */
@@ -89,25 +101,25 @@ app.all('/api/video', async (req, res) => {
     try {
       const { gerar } = await import('file://' + path.join(RAIZ, 'tools', 'gerar-video.mjs'));
       const base = process.env.TC_BASE || ('http://127.0.0.1:' + PORTA);
-      const r = await gerar({ slug, base, vel: 1.2, aoProgresso: p => {
-        const t = trabalhos.get(slug);
+      const r = await gerar({ slug, base, filme, vel: 1.2, aoProgresso: p => {
+        const t = trabalhos.get(chave);
         if (t && t.estado === 'rodando') { t.fase = p.fase; t.pct = p.pct; }
       }});
-      const t = trabalhos.get(slug);
+      const t = trabalhos.get(chave);
       if (t) { t.fase = 'guardando o arquivo'; t.pct = 96; }
       const { put } = await import('@vercel/blob');
-      await put('videos/' + slug + '.mp4', fs.readFileSync(r.mp4), {
+      await put(arquivo, fs.readFileSync(r.mp4), {
         access: 'public', contentType: 'video/mp4',
         addRandomSuffix: false, allowOverwrite: true
       });
       fs.rmSync(path.dirname(r.mp4), { recursive: true, force: true });
-      trabalhos.set(slug, { estado: 'pronto', quando: Date.now() });
-      console.log('vídeo pronto: ' + slug + ' · ' + (r.bytes/1048576).toFixed(2) + ' MB · ' +
+      trabalhos.set(chave, { estado: 'pronto', quando: Date.now() });
+      console.log('vídeo pronto: ' + chave + ' · ' + (r.bytes/1048576).toFixed(2) + ' MB · ' +
                   Math.round(r.segundos) + 's · ' + r.fps + ' q/s' +
                   (r.avisos.length ? ' · avisos: ' + r.avisos.join(' | ') : ''));
     } catch (e) {
-      trabalhos.set(slug, { estado: 'falhou', erro: e.message, quando: Date.now() });
-      console.error('vídeo falhou: ' + slug, e);
+      trabalhos.set(chave, { estado: 'falhou', erro: e.message, quando: Date.now() });
+      console.error('vídeo falhou: ' + chave, e);
     }
   })();
 });
