@@ -89,7 +89,7 @@ app.all('/api/video', async (req, res) => {
     try {
       const { gerar } = await import('file://' + path.join(RAIZ, 'tools', 'gerar-video.mjs'));
       const base = process.env.TC_BASE || ('http://127.0.0.1:' + PORTA);
-      const r = await gerar({ slug, base, vel: 1.5, aoProgresso: p => {
+      const r = await gerar({ slug, base, vel: 1.2, aoProgresso: p => {
         const t = trabalhos.get(slug);
         if (t && t.estado === 'rodando') { t.fase = p.fase; t.pct = p.pct; }
       }});
