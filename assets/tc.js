@@ -169,6 +169,18 @@ var WK=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 function money(v){return 'R$ '+v.toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+(?!\d))/g,'.');}
 function d2(n){return (n<10?'0':'')+n;}
 function dt(d){return d? d2(d.getDate())+'/'+d2(d.getMonth()+1)+'/'+d.getFullYear() : '';}
+/* Limite de cancelamento sem ônus: sete dias antes do check-in.
+   Havia duas datas cravadas no código — "05 de dez." no cartão do quarto e
+   "05/12/2026" no aceite do pagamento — que não acompanhavam a data escolhida.
+   Com a viagem em outro mês, a tela se contradizia: o cartão dizia dezembro e
+   a gaveta, logo abaixo, dizia o mês certo. Agora os três saem daqui. */
+function limiteCancel(){
+  var ini = S.ini || new Date();
+  return { dia: ini.getDate()-7 > 0 ? ini.getDate()-7 : 1,
+           mes: ini.getMonth(), ano: ini.getFullYear() };
+}
+function limiteCurto(){ var l = limiteCancel(); return d2(l.dia)+' de '+MES3[l.mes]+'.'; }
+function limiteLongo(){ var l = limiteCancel(); return d2(l.dia)+'/'+d2(l.mes+1)+'/'+l.ano; }
 function noites(){ if(!S.ini||!S.fim) return 0;
   return Math.round((S.fim-S.ini)/86400000); }
 /* O catálogo base é carioca. Para destinos de fora, os quatro hotéis ganham
@@ -820,7 +832,7 @@ function cardQuarto(q,i){
     '<div class="q-amen">'+I.rest+I.cafe+I.wifi+I.tv+
       '<a class="link" onclick="return false" href="#">+ Mais detalhes</a></div>'+
     '<div class="q-pes">'+I.ppl+' Acomoda até '+q.pes+' pessoas</div>'+
-    '<div class="flag mini">'+I.check+' Reembolsável até 05 de dez.</div>'+
+    '<div class="flag mini">'+I.check+' Reembolsável até '+limiteCurto()+'</div>'+
     ofertas+
   '</div>';
 }
@@ -847,7 +859,7 @@ function resumoHTML(comBotao){
      '<div class="dd">'+ini.getDate()+' '+MES3[ini.getMonth()]+'. '+ini.getFullYear()+'</div></div>'+
      '<div style="text-align:right"><div class="lb" style="justify-content:flex-end">'+I.out+' Check-out</div>'+
      '<div class="dw">'+DIA[fim.getDay()]+'</div><div class="dd">'+fim.getDate()+' '+MES3[fim.getMonth()]+'. '+fim.getFullYear()+'</div></div></div>'+
-   '<div class="flag">'+I.check+' Reembolsável até '+d2(ini.getDate()-7>0?ini.getDate()-7:1)+' de '+MES3[ini.getMonth()]+'.</div>'+
+   '<div class="flag">'+I.check+' Reembolsável até '+limiteCurto()+'</div>'+
    '<div class="hr"></div>'+
    '<div class="total">'+total+'</div>'+
    (comBotao ? '<div class="avancar-wrap">'+
@@ -1008,7 +1020,7 @@ V.pagamento = function(){
      '<span>Li e aceito os <a onclick="return false" href="#">Termos do RDC Prime, Condições de compra</a> e '+
      '<a onclick="return false" href="#">Política de privacidade.</a></span></div>'+
    '<div class="termo" data-check="2"><span class="quadro"></span>'+
-     '<span>Li e compreendi que o cancelamento pode ser realizado até <b>05/12/2026</b> sem nenhum ônus.</span></div>'+
+     '<span>Li e compreendi que o cancelamento pode ser realizado até <b>'+limiteLongo()+'</b> sem nenhum ônus.</span></div>'+
    '<div class="acao"><button class="btn avancar off" data-go="conclusao">Concluir reserva '+I.okcirc+'</button></div>'+
    rodape();
 };
