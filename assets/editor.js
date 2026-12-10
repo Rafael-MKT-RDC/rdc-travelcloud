@@ -998,11 +998,13 @@ function montaMockup(cfg, escala, feito, inclinar){
 
    Aqui ficou só o pedido e a espera.
    ============================================================ */
-function pedirVideo(slug){
-  return pedir('/api/video', { method:'POST', body: JSON.stringify({ slug: slug }) });
+function pedirVideo(slug, filme){
+  return pedir('/api/video', { method:'POST',
+    body: JSON.stringify({ slug: slug, filme: filme || 'navegacao' }) });
 }
-function consultarVideo(slug){
-  return pedir('/api/video?slug=' + encodeURIComponent(slug));
+function consultarVideo(slug, filme){
+  return pedir('/api/video?slug=' + encodeURIComponent(slug) +
+               '&filme=' + encodeURIComponent(filme || 'navegacao'));
 }
 
 /* ---------- documento da prévia ---------- *//* ---------- documento da prévia ---------- */
@@ -1284,6 +1286,30 @@ function verGaleria(){
   pintaGrade();
 }
 
+/* As duas caixas de vídeo são iguais por dentro; muda o filme que cada uma
+   pede. Por isso o HTML sai de uma função só, e a lógica também — era grande
+   demais para viver duplicada. */
+function caixaVideoHTML(o){
+  var p = o.pre;
+  return '<div class="bloco"><h2>'+esc(o.titulo)+'</h2>'+
+    '<p class="dica">'+o.chamada+'</p>'+
+    '<div class="vid-linha">'+
+      '<div class="vid-caixa'+(o.tem?'':' esconde')+'" id="'+p+'Caixa">'+
+        '<video id="'+p+'Tela" preload="metadata" controls playsinline></video></div>'+
+      '<div class="vid-lado">'+
+        '<div class="rodape-acoes">'+
+          '<button class="b forte" id="bt'+p+'Gerar">Gerar vídeo</button>'+
+          '<button class="b'+(o.tem?'':' esconde')+'" id="bt'+p+'Baixar">Baixar MP4</button>'+
+        '</div>'+
+        '<div class="vid-andamento esconde" id="'+p+'Andamento">'+
+          '<div class="vid-barra"><i id="'+p+'Prog"></i></div>'+
+          '<p class="dica" id="'+p+'Estado" style="margin:0"></p>'+
+        '</div>'+
+        '<p class="dica" style="margin:0">'+o.rodape+'</p>'+
+      '</div>'+
+    '</div></div>';
+}
+
 /* ============================================================
    TELA 2 — NOVO / EDITAR
    ============================================================ */
@@ -1415,26 +1441,17 @@ function verEditor(cfg, idx){
       '</div>'+
     '</div></div>'+
 
-  '<div class="bloco"><h2>Vídeo do protótipo</h2>'+
-    '<p class="dica">O filme da jornada completa — hospedagem e passagens — com a '+
-    'marca do cliente. Clique em gerar e volte em uns minutos: o vídeo aparece aqui '+
-    'e fica guardado no cadastro deste cliente.</p>'+
-    '<div class="vid-linha">'+
-      '<div class="vid-caixa'+(cfg.video?'':' esconde')+'" id="vidCaixa">'+
-        '<video id="vidTela" preload="metadata" controls playsinline></video></div>'+
-      '<div class="vid-lado">'+
-        '<div class="rodape-acoes">'+
-          '<button class="b forte" id="btVidGerar">Gerar vídeo</button>'+
-          '<button class="b'+(cfg.video?'':' esconde')+'" id="btVidBaixar">Baixar MP4</button>'+
-        '</div>'+
-        '<div class="vid-andamento esconde" id="vidAndamento">'+
-          '<div class="vid-barra"><i id="vidProg"></i></div>'+
-          '<p class="dica" id="vidEstado" style="margin:0"></p>'+
-        '</div>'+
-        '<p class="dica" style="margin:0">Sai em MP4, no tamanho do telefone, '+
-        'pronto para apresentação, e-mail e WhatsApp.</p>'+
-      '</div>'+
-    '</div></div>'+
+  caixaVideoHTML({ pre:'vid', titulo:'Vídeo do protótipo', tem: !!cfg.video,
+    chamada:'O filme da jornada completa — hospedagem e passagens — com a marca do '+
+            'cliente. Clique em gerar e volte em uns minutos: o vídeo aparece aqui e '+
+            'fica guardado no cadastro deste cliente.',
+    rodape:'Sai em MP4, em pé, no tamanho do telefone — pronto para apresentação, '+
+           'e-mail e WhatsApp.' })+
+
+  caixaVideoHTML({ pre:'vidP', titulo:'Vídeo do Prime', tem: !!cfg.videoPrime,
+    chamada:'O filme curto de nove segundos: o aparelho entra girando, para de pé no '+
+            'resumo da reserva e o valor desce até o preço com o Prime.',
+    rodape:'Mesmo caminho do outro: gera aqui, fica guardado neste cliente.' })+
 
   '<div class="bloco"><h2>Publicar</h2>'+
     '<p class="dica">É só salvar: o link entra no ar na hora, em '+
@@ -1618,143 +1635,148 @@ function ligarEditor(){
      O navegador não monta esse filme: ele é gerado fora e fica guardado no
      Blob, como o logo e o print do app. Aqui a caixa só mostra, acelera e
      entrega. */
-  /* O arquivo no Blob mantém sempre o mesmo endereço quando é gerado de novo,
-     e vem com cache de um ano. Sem esta marca de data, o navegador continuava
-     mostrando o vídeo antigo depois de "Gerar de novo" — na tela e no
-     download. O endereço guardado no cadastro segue limpo. */
-  var marcaVid = null;
-  function urlVideo(){
-    if(!rascunho.video) return '';
-    if(!marcaVid) return rascunho.video;
-    return rascunho.video + (rascunho.video.indexOf('?') < 0 ? '?' : '&') +
-           'v=' + encodeURIComponent(marcaVid);
-  }
+  /* --- as duas caixas de vídeo ---
 
-  function pintaVideo(){
-    var tem = !!rascunho.video, tela = $('vidTela'), alvo = urlVideo();
-    $('vidCaixa').classList.toggle('esconde', !tem);
-    $('btVidBaixar').classList.toggle('esconde', !tem);
-    if(tem && tela.getAttribute('src') !== alvo){
-      tela.setAttribute('src', alvo);
-      tela.load();
+     Mesma peça, dois filmes: a da navegação guarda em rascunho.video, a do
+     Prime em rascunho.videoPrime, e cada uma conversa com a esteira pelo nome
+     do seu filme. */
+  function ligarCaixaVideo(o){
+    var p = o.pre, marca = null, tmr = null, pedindo = false;
+    var elGerar = $('bt' + p + 'Gerar'), elBaixar = $('bt' + p + 'Baixar');
+
+    /* O arquivo no Blob mantém sempre o mesmo endereço quando é gerado de
+       novo, e vem com cache de um ano. Sem esta marca de data, o navegador
+       continuava mostrando o vídeo antigo depois de "Gerar de novo" — na tela
+       e no download. O endereço guardado no cadastro segue limpo. */
+    function url(){
+      var u = rascunho[o.campo];
+      if(!u) return '';
+      if(!marca) return u;
+      return u + (u.indexOf('?') < 0 ? '?' : '&') + 'v=' + encodeURIComponent(marca);
     }
-    if(!tem){ tela.removeAttribute('src'); tela.load(); }
-  }
-  /* Os botões de velocidade saíram: só mudavam o jeito de assistir aqui, e o
-     que vale é o arquivo que a pessoa baixa. O ritmo agora é um só, escolhido
-     na geração (1,2×). */
-  pintaVideo();
 
-  /* O Blob fica em outro domínio, e o atributo download é ignorado entre
-     domínios — o navegador abriria o vídeo numa aba. Por isso busca o arquivo
-     e entrega por object URL, que baixa de verdade. */
-  $('btVidBaixar').onclick = function(){
-    var bt = this, antes = bt.textContent;
-    if(!rascunho.video) return;
-    bt.textContent = 'Baixando…'; bt.disabled = true;
-    function solta(){ bt.textContent = antes; bt.disabled = false; }
-    fetch(urlVideo()).then(function(r){
-      if(!r.ok) throw new Error('resposta ' + r.status);
-      return r.blob();
-    }).then(function(b){
-      var u = URL.createObjectURL(b);
-      baixa('prototipo-' + (rascunho.slug || 'cliente') + '.mp4', u);
-      setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
-      solta();
-    }).catch(function(){
-      window.open(urlVideo(), '_blank');   /* último recurso: abre numa aba */
-      solta();
-    });
-  };
+    function pinta(){
+      var tem = !!rascunho[o.campo], tela = $(p + 'Tela'), alvo = url();
+      $(p + 'Caixa').classList.toggle('esconde', !tem);
+      elBaixar.classList.toggle('esconde', !tem);
+      if(tem && tela.getAttribute('src') !== alvo){ tela.setAttribute('src', alvo); tela.load(); }
+      if(!tem){ tela.removeAttribute('src'); tela.load(); }
+    }
 
-  /* --- pedir o vídeo à esteira e acompanhar --- */
-  var tmrVideo = null, pedindo = false;
+    function estado(txt, pct){
+      var e = $(p + 'Estado'), caixa = $(p + 'Andamento'), barra = $(p + 'Prog');
+      if(e) e.textContent = txt || '';
+      if(caixa) caixa.classList.toggle('esconde', !txt);
+      if(barra && pct != null) barra.style.width = Math.max(1, Math.min(100, pct)) + '%';
+    }
 
-  function estadoVideo(txt, pct){
-    var e = $('vidEstado'), caixa = $('vidAndamento'), barra = $('vidProg');
-    if(e) e.textContent = txt || '';
-    if(caixa) caixa.classList.toggle('esconde', !txt);
-    if(barra && pct != null) barra.style.width = Math.max(1, Math.min(100, pct)) + '%';
-  }
+    /* O Blob fica em outro domínio, e o atributo download é ignorado entre
+       domínios — o navegador abriria o vídeo numa aba. Por isso busca o
+       arquivo e entrega por object URL, que baixa de verdade. */
+    elBaixar.onclick = function(){
+      var bt = this, antes = bt.textContent;
+      if(!rascunho[o.campo]) return;
+      bt.textContent = 'Baixando…'; bt.disabled = true;
+      function solta(){ bt.textContent = antes; bt.disabled = false; }
+      fetch(url()).then(function(r){
+        if(!r.ok) throw new Error('resposta ' + r.status);
+        return r.blob();
+      }).then(function(b){
+        var u = URL.createObjectURL(b);
+        baixa(o.arquivo + '-' + (rascunho.slug || 'cliente') + '.mp4', u);
+        setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
+        solta();
+      }).catch(function(){
+        window.open(url(), '_blank');   /* último recurso: abre numa aba */
+        solta();
+      });
+    };
 
-  function olharEsteira(primeira){
-    if(!rascunho.slug) return;
-    consultarVideo(rascunho.slug).then(function(d){
-      /* A esteira vem ANTES do arquivo de propósito: quem já tem vídeo e
-         pediu outro continua com um arquivo no Blob o tempo todo, e lendo o
-         arquivo primeiro a caixa dava por pronta na hora — a barra nem
-         chegava a aparecer. */
-      if(d.gerando){
+    function olhar(primeira){
+      if(!rascunho.slug) return;
+      consultarVideo(rascunho.slug, o.filme).then(function(d){
+        /* A esteira vem ANTES do arquivo de propósito: quem já tem vídeo e
+           pediu outro continua com um arquivo no Blob o tempo todo, e lendo o
+           arquivo primeiro a caixa dava por pronta na hora — a barra nem
+           chegava a aparecer. */
+        if(d.gerando){
+          pedindo = true;
+          elGerar.disabled = true;
+          elGerar.textContent = 'Gerando…';
+          var seg = Math.max(0, Math.round((Date.now() - new Date(d.gerando.desde)) / 1000));
+          var quanto = seg < 60 ? seg + 's' : Math.round(seg/60) + ' min';
+          estado((d.gerando.fase || 'preparando') + ' · ' + quanto + ' · pode fechar a página',
+                 d.gerando.pct);
+          tmr = setTimeout(olhar, 4000);   /* a barra precisa andar */
+          return;
+        }
+        if(d.video && d.video.url){
+          clearTimeout(tmr);
+          /* O endereço não muda entre uma geração e outra: quem diz que o
+             arquivo é outro é a data de envio. */
+          var trocou = !!d.video.quando && !!marca && d.video.quando !== marca;
+          var avisar = (pedindo || trocou) && !primeira;
+          pedindo = false;
+          rascunho[o.campo] = d.video.url;
+          if(d.video.quando) marca = d.video.quando;
+          pinta();
+          estado('');
+          elGerar.disabled = false;
+          elGerar.textContent = 'Gerar de novo';
+          if(avisar)
+            aviso2('Vídeo pronto. Salve o protótipo para ele valer para todo mundo.','bom');
+          return;
+        }
+        if(d.falha){
+          clearTimeout(tmr); pedindo = false;
+          elGerar.disabled = false;
+          elGerar.textContent = 'Tentar de novo';
+          estado('');
+          if(!primeira) aviso2('A geração falhou: ' + d.falha,'ruim');
+          return;
+        }
+        if(pedindo){          /* pedi agora: a esteira leva alguns segundos para aparecer */
+          tmr = setTimeout(olhar, 4000);
+          return;
+        }
+        elGerar.disabled = false;
+        if(!primeira) estado('');
+      }).catch(function(){
+        elGerar.disabled = false;
+        if(!primeira) estado('');
+      });
+    }
+
+    elGerar.onclick = function(){
+      if(!rascunho.slug){ aviso2('Dê um nome e um link ao cliente antes de gerar o vídeo.','ruim'); return; }
+      if(editando === null){
+        aviso2('Salve o protótipo primeiro: a esteira lê a página que está no ar, '+
+               'então o cliente precisa existir no link antes de virar vídeo.','ruim');
+        return;
+      }
+      var bt = this;
+      bt.disabled = true; bt.textContent = 'Pedindo…';
+      pedirVideo(rascunho.slug, o.filme).then(function(){
         pedindo = true;
-        $('btVidGerar').disabled = true;
-        $('btVidGerar').textContent = 'Gerando…';
-        var seg = Math.max(0, Math.round((Date.now() - new Date(d.gerando.desde)) / 1000));
-        var quanto = seg < 60 ? seg + 's' : Math.round(seg/60) + ' min';
-        estadoVideo((d.gerando.fase || 'preparando') + ' · ' + quanto + ' · pode fechar a página',
-                    d.gerando.pct);
-        tmrVideo = setTimeout(olharEsteira, 4000);   /* a barra precisa andar */
-        return;
-      }
-      if(d.video && d.video.url){
-        clearTimeout(tmrVideo);
-        /* O endereço não muda entre uma geração e outra: quem diz que o
-           arquivo é outro é a data de envio. */
-        var trocou = !!d.video.quando && !!marcaVid && d.video.quando !== marcaVid;
-        var avisar = (pedindo || trocou) && !primeira;
-        pedindo = false;
-        rascunho.video = d.video.url;
-        if(d.video.quando) marcaVid = d.video.quando;
-        pintaVideo();
-        estadoVideo('');
-        $('btVidGerar').disabled = false;
-        $('btVidGerar').textContent = 'Gerar de novo';
-        if(avisar)
-          aviso2('Vídeo pronto. Salve o protótipo para ele valer para todo mundo.','bom');
-        return;
-      }
-      if(d.falha){
-        clearTimeout(tmrVideo); pedindo = false;
-        $('btVidGerar').disabled = false;
-        $('btVidGerar').textContent = 'Tentar de novo';
-        estadoVideo('');
-        if(!primeira) aviso2('A geração falhou: ' + d.falha,'ruim');
-        return;
-      }
-      if(pedindo){            /* pedi agora: a esteira leva alguns segundos para aparecer */
-        tmrVideo = setTimeout(olharEsteira, 4000);
-        return;
-      }
-      $('btVidGerar').disabled = false;
-      if(!primeira) estadoVideo('');
-    }).catch(function(){
-      $('btVidGerar').disabled = false;
-      if(!primeira) estadoVideo('');
-    });
+        bt.textContent = 'Gerando…';
+        estado('preparando · pode fechar a página', 1);
+        aviso2('Começou a gerar. Leva uns ' + o.minutos + '; você pode sair daqui e voltar '+
+               'depois, que o vídeo aparece sozinho nesta caixa.','bom');
+        clearTimeout(tmr); tmr = setTimeout(olhar, 4000);
+      }).catch(function(e){
+        bt.disabled = false; bt.textContent = 'Gerar vídeo';
+        aviso2(e.message || 'Não consegui acionar a esteira.','ruim');
+      });
+    };
+
+    pinta();
+    if(rascunho.slug && editando !== null) olhar(true);
   }
 
-  $('btVidGerar').onclick = function(){
-    if(!rascunho.slug){ aviso2('Dê um nome e um link ao cliente antes de gerar o vídeo.','ruim'); return; }
-    if(editando === null){
-      aviso2('Salve o protótipo primeiro: a esteira lê a página que está no ar, '+
-             'então o cliente precisa existir no link antes de virar vídeo.','ruim');
-      return;
-    }
-    var bt = this;
-    bt.disabled = true; bt.textContent = 'Pedindo…';
-    pedirVideo(rascunho.slug).then(function(){
-      pedindo = true;
-      bt.textContent = 'Gerando…';
-      estadoVideo('preparando · pode fechar a página', 1);
-      aviso2('Começou a gerar. Leva uns 3 minutos; você pode sair daqui e voltar depois, '+
-             'que o vídeo aparece sozinho nesta caixa.','bom');
-      clearTimeout(tmrVideo); tmrVideo = setTimeout(olharEsteira, 4000);
-    }).catch(function(e){
-      bt.disabled = false; bt.textContent = 'Gerar vídeo';
-      aviso2(e.message || 'Não consegui acionar a esteira.','ruim');
-    });
-  };
-
-  if(rascunho.slug && editando !== null) olharEsteira(true);
+  ligarCaixaVideo({ pre:'vid',  filme:'navegacao', campo:'video',
+                    arquivo:'prototipo', minutos:'3 minutos' });
+  ligarCaixaVideo({ pre:'vidP', filme:'prime',     campo:'videoPrime',
+                    arquivo:'prime',     minutos:'2 minutos' });
 
 
   $('fNome').oninput = function(){
