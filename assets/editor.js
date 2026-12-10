@@ -1837,7 +1837,9 @@ function ligarEditor(){
   ligarCaixaVideo({ pre:'vid',  filme:'navegacao', campo:'video',
                     arquivo:'prototipo', minutos:'3 minutos' });
   ligarCaixaVideo({ pre:'vidP', filme:'prime',     campo:'videoPrime',
-                    campoGif:'gifPrime', arquivo:'prime', minutos:'2 minutos' });
+                    /* medido na Railway: a gravação quadro a quadro mais as
+                       duas passagens do GIF dão uns cinco minutos por lá */
+                    campoGif:'gifPrime', arquivo:'prime', minutos:'5 minutos' });
 
 
   $('fNome').oninput = function(){
