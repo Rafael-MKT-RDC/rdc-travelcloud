@@ -9,7 +9,7 @@
    a imagem não depende do monitor de ninguém e o ffmpeg pode pensar antes de
    codificar — é por isso que sai nítido onde a gravação em tempo real saía mole.
 
-   uso: node tools/gerar-video.mjs <slug> [--base https://...] [--vel 1.5]
+   uso: node tools/gerar-video.mjs <slug> [--base https://...] [--vel 1.2]
    ============================================================ */
 import { chromium } from 'playwright';
 import { execFile } from 'node:child_process';
@@ -34,7 +34,7 @@ export async function gerar(opcoes) {
   const SLUG = String(opcoes.slug || '');
   if (!/^[a-z0-9-]{1,60}$/.test(SLUG)) throw new Error('apelido inválido');
   const BASE = String(opcoes.base || process.env.TC_BASE || 'http://127.0.0.1:' + (process.env.PORT || 3000)).replace(/\/$/, '');
-  const VEL = Number(opcoes.vel || 1.5);
+  const VEL = Number(opcoes.vel || 1.2);
   const SAIDA = opcoes.saida || path.join(RAIZ, 'saida-video', SLUG);
   /* avisa quem chamou em que pé está: a barra do editor sai daqui, não de um
      palpite de tempo */
@@ -187,7 +187,7 @@ if (process.argv[1] && import.meta.url === 'file://' + path.resolve(process.argv
   if (!slug) { console.error('uso: node tools/gerar-video.mjs <slug> [--base https://...]'); process.exit(1); }
   const base = op('base', 'https://rdc-travelcloud.vercel.app');
   console.log(`cliente: ${slug} · ${base}/${slug}`);
-  const r = await gerar({ slug, base, vel: Number(op('vel', '1.5')), saida: op('saida', null) || undefined });
+  const r = await gerar({ slug, base, vel: Number(op('vel', '1.2')), saida: op('saida', null) || undefined });
   console.log(`  ${(r.bytes/1048576).toFixed(2)} MB · ${r.segundos.toFixed(1)}s · ${r.largura}x${r.altura}`);
   if (r.avisos.length) { console.log('  AVISOS:'); r.avisos.forEach(x => console.log('   - ' + x)); }
   if (process.env.BLOB_READ_WRITE_TOKEN) {
