@@ -12,7 +12,7 @@
    uso: node tools/gerar-video.mjs <slug> [--base https://...] [--filme prime] [--vel 1.2]
    ============================================================ */
 import { chromium } from 'playwright';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +44,10 @@ const FILMES = {
                captura: 'passo', ext: 'png', preparo: true, fps: 25,
                /* grava no dobro da resolução e reduz na montagem: o texto da
                   tela fica nítido de verdade */
-               dsf: 2, saidaLarg: 1080, crf: 17, semFundo: true,
+               /* 1,5x e não 2x de propósito: medi a nitidez do texto nos dois
+                  e a diferença é de 4%, mas o retrato de cada quadro cai de
+                  13,8 MB para 7,8 MB — e o contêiner da Railway tem 512 MB */
+               dsf: 1.5, saidaLarg: 1080, crf: 17, semFundo: true,
                gif: true, gifLarg: 800, gifCores: 128 }
 };
 
@@ -72,6 +75,11 @@ export async function gerar(opcoes) {
   /* avisa quem chamou em que pé está: a barra do editor sai daqui, não de um
      palpite de tempo */
   const aviso = opcoes.aoProgresso || function(){};
+  /* Deixa rastro no log a cada etapa. Se o contêiner for morto por falta de
+     memória, o processo não consegue avisar nada — a última marca impressa é
+     o que diz onde ele estava. */
+  const marco = (o) => console.log('  [' + SLUG + '/' + (opcoes.filme || 'navegacao') + '] ' + o +
+    ' · memória ' + Math.round(process.memoryUsage().rss / 1048576) + ' MB');
 
   const quadros = path.join(SAIDA, 'quadros');
   fs.rmSync(SAIDA, { recursive: true, force: true });
@@ -248,9 +256,37 @@ export async function gerar(opcoes) {
      um resultado que não depende de quem está rodando. */
   async function capturarPasso(blocos) {
     let i = 0;
+
+    /* A foto sai em 1600x2160 e vai para o disco já reduzida ao tamanho final.
+
+       Guardar os 222 quadros no tamanho cheio dava 90 MB, e o contêiner da
+       Railway tem 512 MB no total: com o Chromium aberto em dobro de
+       resolução, isso estourava e o processo era morto no meio do render —
+       era por isso que o GIF não aparecia. Reduzidos, os mesmos quadros dão
+       uns 55 MB, e a nitidez não muda, porque quem reduz é o lanczos e não a
+       captura. Um ffmpeg só, alimentado pelo cano, faz a conta enquanto a
+       gravação anda. */
+    let escalador = null, fimDoEscalador = null;
+    if (F.saidaLarg) {
+      escalador = spawn('ffmpeg', ['-v', 'error', '-f', 'image2pipe', '-c:v', 'png', '-i', 'pipe:0',
+        '-vf', 'scale=' + F.saidaLarg + ':-2:flags=lanczos',
+        '-start_number', '0', path.join(quadros, '%05d.png')], { stdio: ['pipe', 'ignore', 'pipe'] });
+      let reclamo = '';
+      escalador.stderr.on('data', d => { reclamo += d.toString().slice(0, 2000); });
+      fimDoEscalador = new Promise((ok, falhou) => {
+        escalador.on('error', falhou);
+        escalador.on('close', c => c === 0 ? ok() : falhou(new Error('ffmpeg da redução: ' + reclamo)));
+      });
+    }
+    function mandar(buf) {
+      if (escalador.stdin.write(buf)) return Promise.resolve();
+      return new Promise(r => escalador.stdin.once('drain', r));   /* respeita o cano cheio */
+    }
+
     await pag.exposeFunction('__tcFoto', async () => {
-      await pag.screenshot({ path: path.join(quadros, String(i).padStart(5, '0') + '.png'),
-                             omitBackground: !!F.semFundo, type: 'png', timeout: 15000 });
+      const buf = await pag.screenshot({ omitBackground: !!F.semFundo, type: 'png', timeout: 15000 });
+      if (escalador) await mandar(buf);
+      else fs.writeFileSync(path.join(quadros, String(i).padStart(5, '0') + '.png'), buf);
       i++; n = i;                     /* a barra do editor lê n */
       return i;
     });
@@ -276,6 +312,8 @@ export async function gerar(opcoes) {
       return e.erros.slice(antes);
     }, [blocos, VEL, FPS]);
     avisos.push(...erros);
+    if (escalador) { escalador.stdin.end(); await fimDoEscalador; }
+    marco('gravou ' + i + ' quadros');
     return i;
   }
 
@@ -340,6 +378,7 @@ export async function gerar(opcoes) {
   if (quadrosProntos < FPS * 5) throw new Error(`gravação curta demais: só ${quadrosProntos} quadros`);
 
   aviso({ fase: 'juntando os quadros', pct: 92 });
+  marco('juntando os quadros');
   /* Numa máquina mais lenta o laço não alcança os 25 quadros por segundo, e
      montar o filme a 25 o faz correr mais depressa do que a jornada aconteceu
      — era a diferença entre os 45s gerados aqui e os 34s da Railway. Então o
@@ -351,19 +390,17 @@ export async function gerar(opcoes) {
   /* Quando os quadros têm transparência, o MP4 precisa de um fundo: vídeo não
      guarda alfa. O branco é o que o pessoal usa em apresentação; quem quiser o
      recorte usa o GIF. */
-  const filtros = [];
-  if (F.semFundo) filtros.push('color=white:s=' + (LARG * DSF) + 'x' + (ALT * DSF) + '[bg]');
-  const entrada = ['-framerate', fpsEntrada.toFixed(3), '-i', path.join(quadros, '%05d.' + F.ext)];
-  const vf = [];
-  if (F.saidaLarg) vf.push('scale=' + F.saidaLarg + ':-2:flags=lanczos');
-
+  /* na captura 'passo' os quadros já foram gravados no tamanho final, então
+     aqui só falta o fundo (vídeo não guarda transparência) */
+  const reduzir = (F.captura !== 'passo' && F.saidaLarg)
+    ? 'scale=' + F.saidaLarg + ':-2:flags=lanczos' : '';
   await roda('ffmpeg', ['-v', 'error', '-y',
-    ...(F.semFundo ? ['-f', 'lavfi', '-i', 'color=white:s=' + (LARG * DSF) + 'x' + (ALT * DSF)] : []),
-    ...entrada,
+    ...(F.semFundo ? ['-f', 'lavfi', '-i', 'color=white:s=' + (F.saidaLarg || LARG) + 'x' +
+                      Math.round((F.saidaLarg || LARG) * ALT / LARG)] : []),
+    '-framerate', fpsEntrada.toFixed(3), '-i', path.join(quadros, '%05d.' + F.ext),
     ...(F.semFundo
-        ? ['-filter_complex', '[0:v][1:v]overlay=shortest=1' +
-                              (F.saidaLarg ? ',scale=' + F.saidaLarg + ':-2:flags=lanczos' : '')]
-        : (vf.length ? ['-vf', vf.join(',')] : [])),
+        ? ['-filter_complex', '[0:v][1:v]overlay=shortest=1' + (reduzir ? ',' + reduzir : '')]
+        : (reduzir ? ['-vf', reduzir] : [])),
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', String(F.crf || 20), '-preset', 'slow',
     '-r', String(FPS), '-movflags', '+faststart', mp4]);
 
@@ -390,6 +427,7 @@ export async function gerar(opcoes) {
        um quadro e outro, e por isso sai enorme: 7,6 MB. O gifsicle recupera
        isso sem perder nada — medi 2,4 MB, menos que o GIF aprovado. Se ele
        não estiver na máquina, o filme segue com o arquivo grande. */
+    marco('gif montado, otimizando');
     try {
       await roda('gifsicle', ['-O3', gif, '-o', gif + '.tmp']);
       fs.renameSync(gif + '.tmp', gif);
