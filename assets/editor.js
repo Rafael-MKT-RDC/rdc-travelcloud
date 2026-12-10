@@ -1004,10 +1004,7 @@ var TIPOS_VIDEO = ['video/mp4;codecs=avc1.42E01E', 'video/mp4',
 function suporteEstudio(){
   if(typeof MediaRecorder === 'undefined' || !navigator.mediaDevices ||
      typeof navigator.mediaDevices.getDisplayMedia !== 'function')
-    return { ok:false, porque:'Este navegador não sabe gravar a tela.' };
-  if(typeof window.CropTarget === 'undefined' && typeof window.RestrictionTarget === 'undefined')
-    return { ok:false, porque:'Este navegador não sabe recortar a gravação só no aparelho. '+
-                              'Use Chrome, Edge ou Brave.' };
+    return { ok:false, porque:'Este navegador não sabe gravar a tela. Use Chrome, Edge ou Brave.' };
   var tipo = TIPOS_VIDEO.filter(function(t){ return MediaRecorder.isTypeSupported(t); })[0];
   if(!tipo) return { ok:false, porque:'Este navegador não sabe gravar vídeo.' };
   if(!window.TCRoteiro) return { ok:false, porque:'O roteiro do vídeo não carregou. Recarregue a página.' };
@@ -1037,7 +1034,13 @@ function prepararFrame(d){
   d.head.appendChild(st);
 }
 
-function pedirCaptura(palco){
+/* Recorta por canvas, não por Region Capture.
+   A primeira versão usava CropTarget/RestrictionTarget e quebrava em quem não
+   os tem — e restrictTo, mesmo onde existe, aceita o alvo e entrega zero byte.
+   Aqui a aba inteira é capturada, o retângulo do palco é copiado para um canvas
+   a cada quadro e o que se grava é o canvas. Funciona em qualquer navegador que
+   saiba gravar tela, e o enquadramento é sempre o mesmo. */
+function abrirCamera(palco){
   return navigator.mediaDevices.getDisplayMedia({
     video: { frameRate: 25 }, audio: false,
     preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude'
@@ -1048,23 +1051,51 @@ function pedirCaptura(palco){
       fluxo.getTracks().forEach(function(t){ t.stop(); });
       throw new Error('Escolha "Esta aba" na janela de compartilhamento.');
     }
-    /* Recorta no palco. cropTo (Region Capture) é o que funciona: testei
-       restrictTo (Element Capture) e ele aceita o alvo mas não entrega quadro
-       nenhum — gravação de zero byte. Fica como segunda opção só por garantia.
-       Nada de applyConstraints aqui: ele reescala o recorte por conta própria
-       (um corte de 500x600 saiu 334x400). O palco já tem o tamanho certo. */
-    if(faixa.cropTo && window.CropTarget)
-      return window.CropTarget.fromElement(palco)
-        .then(function(a){ return faixa.cropTo(a); }).then(function(){ return fluxo; });
-    if(faixa.restrictTo && window.RestrictionTarget)
-      return window.RestrictionTarget.fromElement(palco)
-        .then(function(a){ return faixa.restrictTo(a); }).then(function(){ return fluxo; });
-    fluxo.getTracks().forEach(function(t){ t.stop(); });
-    throw new Error('Este navegador não recorta a gravação. Use Chrome, Edge ou Brave.');
+    var v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.srcObject = fluxo;
+    v.style.cssText = 'position:fixed;left:-9999px;top:0;width:2px;height:2px';
+    document.body.appendChild(v);
+    return new Promise(function(ok, falhou){
+      var prazo = setTimeout(function(){ falhou(new Error('a captura não começou')); }, 8000);
+      v.onloadedmetadata = function(){
+        clearTimeout(prazo);
+        v.play().then(function(){ ok({ fluxo:fluxo, video:v }); }, falhou);
+      };
+    });
   });
 }
 
-/* ---------- documento da prévia ---------- */
+function encerrarCamera(cam){
+  try{ cam.fluxo.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+  if(cam.video && cam.video.parentNode) cam.video.parentNode.removeChild(cam.video);
+}
+
+/* monta o canvas do tamanho do recorte e começa a copiar quadro a quadro */
+function montarRecorte(camera, palco){
+  var r = palco.getBoundingClientRect();
+  var escala = camera.video.videoWidth / (window.innerWidth || 1);
+  var sx = Math.max(0, Math.round(r.left * escala));
+  var sy = Math.max(0, Math.round(r.top  * escala));
+  var sw = Math.max(2, Math.round(r.width  * escala) & ~1);   /* par: o H.264 exige */
+  var sh = Math.max(2, Math.round(r.height * escala) & ~1);
+  var c = document.createElement('canvas');
+  c.width = sw; c.height = sh;
+  var g = c.getContext('2d', { alpha:false });
+  var vivo = true, pedido = null, feito = { desenhos: 0, falha: null };
+  (function pinta(){
+    if(!vivo) return;
+    try{ g.drawImage(camera.video, sx, sy, sw, sh, 0, 0, sw, sh); feito.desenhos++; }
+    catch(e){ feito.falha = e.message; }
+    pedido = requestAnimationFrame(pinta);
+  })();
+  return {
+    canvas: c, larg: sw, alt: sh, conta: feito,
+    fluxo: c.captureStream(25),
+    parar: function(){ vivo = false; if(pedido) cancelAnimationFrame(pedido); }
+  };
+}
+
+/* ---------- documento da prévia ---------- *//* ---------- documento da prévia ---------- */
 function montarDoc(cfg){
   var tc = {
     cliente: cfg.cliente || 'Sua Marca',
@@ -1767,7 +1798,7 @@ function ligarEditor(){
 
   function gravarVideo(s){
     var R = window.TCRoteiro;
-    var fluxo = null, rec = null, pedacos = [], palcoEl = null, estudio = null;
+    var camera = null, recorte = null, rec = null, pedacos = [], palcoEl = null, estudio = null;
     var cancelado = false, relogio = null;
 
     var ov = document.createElement('div');
@@ -1795,7 +1826,7 @@ function ligarEditor(){
       m.style.height = Math.floor(904 * e) + 'px';
       return e;
     }
-    var escala = ajustarPalco();
+    ajustarPalco();
     window.addEventListener('resize', ajustarPalco);
     var passo = ov.querySelector('#estPasso'), prog = ov.querySelector('#estProg');
     palcoEl = ov.querySelector('#estPalco');
@@ -1807,7 +1838,8 @@ function ligarEditor(){
       if(estudio) estudio.parar = true;
       clearInterval(relogio);
       try{ if(rec && rec.state === 'recording') rec.stop(); }catch(e){}
-      if(fluxo) fluxo.getTracks().forEach(function(t){ t.stop(); });
+      if(recorte) recorte.parar();
+      if(camera) encerrarCamera(camera);
       window.removeEventListener('resize', ajustarPalco);
       ov.remove();
     }
@@ -1824,32 +1856,34 @@ function ligarEditor(){
     abrirProto().then(function(){
       if(cancelado) return;
       diz('aguardando a permissão de gravação…');
-      return pedirCaptura(palcoEl);
-    }).then(function(f){
-      if(cancelado || !f) return;
-      fluxo = f;
+      return abrirCamera(palcoEl);
+    }).then(function(cam){
+      if(cancelado || !cam) { if(cam) encerrarCamera(cam); return; }
+      camera = cam;
+      recorte = montarRecorte(cam, palcoEl);
       /* A taxa sai do orçamento, não do chute: o corpo de uma requisição na
          Vercel para em 4,5 MB e o base64 infla 33%, então o arquivo precisa
          ficar abaixo de ~3,2 MB. Mira em 2,7 MB para a duração prevista. */
       var bits = Math.max(380000, Math.min(1400000,
                  Math.round(2.7 * 8 * 1024 * 1024 / (total/1000))));
-      rec = new MediaRecorder(fluxo, { mimeType: s.tipo, videoBitsPerSecond: bits });
+      rec = new MediaRecorder(recorte.fluxo, { mimeType: s.tipo, videoBitsPerSecond: bits });
       rec.ondataavailable = function(e){ if(e.data && e.data.size) pedacos.push(e.data); };
-      window.__diag = function(){ return { pedacos: pedacos.length,
-        bytes: pedacos.reduce(function(a,b){ return a+b.size; },0),
-        faixa: fluxo.getVideoTracks()[0].getSettings(),
-        estado: rec.state, tipo: s.tipo }; };
       var fim = new Promise(function(ok){ rec.onstop = ok; });
       rec.start(1000);
 
       var t0 = Date.now();
+      /* A guarda olha os quadros copiados para o canvas, não o ritmo com que o
+         codificador fecha pedaços — esse ritmo varia e já me fez cortar uma
+         gravação boa. Sem quadro nenhum em 5 segundos, aí sim está morto. */
       setTimeout(function(){
-        if(!cancelado && rec.state === 'recording' && !pedacos.length){
-          fechar();
-          aviso2('A gravação não recebeu imagem. Confirme que escolheu "Esta aba" '+
-                 'na janela de compartilhamento e tente de novo.','ruim');
+        if(cancelado || !recorte) return;
+        if(recorte.conta.desenhos < 5){
+          var porque = recorte.conta.falha
+            ? 'A cópia da imagem falhou (' + recorte.conta.falha + ').'
+            : 'A gravação não recebeu imagem. Confirme que escolheu "Esta aba" na janela de compartilhamento.';
+          fechar(); aviso2(porque + ' Tente de novo.','ruim');
         }
-      }, 3000);
+      }, 5000);
       relogio = setInterval(function(){
         var f2 = Math.min(0.99, (Date.now()-t0)/total);
         prog.style.width = (f2*100).toFixed(1)+'%';
@@ -1878,14 +1912,19 @@ function ligarEditor(){
         });
     }).then(function(avisos){
       if(cancelado) return;
-      if(fluxo) fluxo.getTracks().forEach(function(t){ t.stop(); });
+      if(recorte) recorte.parar();
+      if(camera) encerrarCamera(camera);
       var arq = new Blob(pedacos, { type: s.tipo.split(';')[0] });
+      window.removeEventListener('resize', ajustarPalco);
+      var dim = recorte ? (recorte.larg + '×' + recorte.alt) : '';
       ov.remove();
       if(avisos && avisos.length) aviso2('Gravou, mas com avisos: ' + avisos.join(' · '), 'ruim');
-      guardarGravacao(arq, s);
+      guardarGravacao(arq, s, dim);
     }).catch(function(e){
       clearInterval(relogio);
-      if(fluxo) fluxo.getTracks().forEach(function(t){ t.stop(); });
+      if(recorte) recorte.parar();
+      if(camera) encerrarCamera(camera);
+      window.removeEventListener('resize', ajustarPalco);
       ov.remove();
       if(e && e.name === 'NotAllowedError') aviso2('Gravação cancelada: a permissão não foi dada.','info');
       else aviso2('Não consegui gravar: ' + ((e && e.message) || 'falhou') + '.','ruim');
@@ -1895,7 +1934,7 @@ function ligarEditor(){
   /* mostra na hora e tenta guardar no cadastro. O corpo de uma requisição na
      Vercel para em 4,5 MB, e o base64 infla uns 33%: acima de ~3,2 MB o envio
      não passa, então nesse caso o arquivo fica para baixar à mão. */
-  function guardarGravacao(arq, s){
+  function guardarGravacao(arq, s, dim){
     var local = URL.createObjectURL(arq);
     $('vidCaixa').classList.remove('esconde');
     $('vidVel').classList.remove('esconde');
@@ -1921,13 +1960,8 @@ function ligarEditor(){
         .then(function(d){
           URL.revokeObjectURL(local); videoLocal = null;
           rascunho.video = d.url; pintaVideo();
-          var t = $('vidTela');
-          t.onloadedmetadata = function(){
-            aviso2('Vídeo pronto e guardado — ' + t.videoWidth + '×' + t.videoHeight + ', ' +
-                   Math.round(t.duration) + 's, ' + mb + ' MB. ' +
-                   'Salve o protótipo para valer para todo mundo.','bom');
-          };
-          aviso2('Vídeo pronto e guardado. Salve o protótipo para valer para todo mundo.','bom');
+          aviso2('Vídeo pronto e guardado — ' + (dim ? dim + ', ' : '') + mb + ' MB. '+
+                 'Salve o protótipo para valer para todo mundo.','bom');
         })
         .catch(function(e){
           videoLocal = local;
