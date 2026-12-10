@@ -1431,13 +1431,8 @@ function verEditor(cfg, idx){
           '<div class="vid-barra"><i id="vidProg"></i></div>'+
           '<p class="dica" id="vidEstado" style="margin:0"></p>'+
         '</div>'+
-        '<div class="escolha'+(cfg.video?'':' esconde')+'" id="vidVel">'+
-          '<button type="button" class="b mini on" data-vel="1">1×</button>'+
-          '<button type="button" class="b mini" data-vel="1.5">1,5×</button>'+
-          '<button type="button" class="b mini" data-vel="2">2×</button>'+
-        '</div>'+
-        '<p class="dica" style="margin:0">A velocidade vale para assistir aqui. '+
-        'O download entrega o arquivo como ele foi gerado.</p>'+
+        '<p class="dica" style="margin:0">Sai em MP4, no tamanho do telefone, '+
+        'pronto para apresentação, e-mail e WhatsApp.</p>'+
       '</div>'+
     '</div></div>'+
 
@@ -1638,27 +1633,17 @@ function ligarEditor(){
   function pintaVideo(){
     var tem = !!rascunho.video, tela = $('vidTela'), alvo = urlVideo();
     $('vidCaixa').classList.toggle('esconde', !tem);
-    $('vidVel').classList.toggle('esconde', !tem);
     $('btVidBaixar').classList.toggle('esconde', !tem);
     if(tem && tela.getAttribute('src') !== alvo){
       tela.setAttribute('src', alvo);
       tela.load();
-      tela.playbackRate = velAtual;
     }
     if(!tem){ tela.removeAttribute('src'); tela.load(); }
   }
-  var velAtual = 1;
+  /* Os botões de velocidade saíram: só mudavam o jeito de assistir aqui, e o
+     que vale é o arquivo que a pessoa baixa. O ritmo agora é um só, escolhido
+     na geração (1,2×). */
   pintaVideo();
-
-  [].forEach.call(document.querySelectorAll('#vidVel [data-vel]'), function(bt){
-    bt.onclick = function(){
-      velAtual = parseFloat(this.getAttribute('data-vel'));
-      $('vidTela').playbackRate = velAtual;
-      [].forEach.call(document.querySelectorAll('#vidVel [data-vel]'), function(o){
-        o.classList.toggle('on', o === bt);
-      });
-    };
-  });
 
   /* O Blob fica em outro domínio, e o atributo download é ignorado entre
      domínios — o navegador abriria o vídeo numa aba. Por isso busca o arquivo
