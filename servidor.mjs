@@ -102,7 +102,8 @@ app.all('/api/video', async (req, res) => {
       });
       fs.rmSync(path.dirname(r.mp4), { recursive: true, force: true });
       trabalhos.set(slug, { estado: 'pronto', quando: Date.now() });
-      console.log('vídeo pronto: ' + slug + ' · ' + (r.bytes/1048576).toFixed(2) + ' MB' +
+      console.log('vídeo pronto: ' + slug + ' · ' + (r.bytes/1048576).toFixed(2) + ' MB · ' +
+                  Math.round(r.segundos) + 's · ' + r.fps + ' q/s' +
                   (r.avisos.length ? ' · avisos: ' + r.avisos.join(' | ') : ''));
     } catch (e) {
       trabalhos.set(slug, { estado: 'falhou', erro: e.message, quando: Date.now() });
