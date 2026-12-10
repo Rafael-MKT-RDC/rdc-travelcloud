@@ -302,6 +302,17 @@ code{background:var(--panel-2);border-radius:5px;padding:2px 6px;font-size:12.5p
 .vid-barra{height:6px;border-radius:6px;background:var(--line);overflow:hidden}
 .vid-barra i{display:block;height:100%;width:1%;border-radius:6px;background:var(--live);
   transition:width .6s ease}
+
+/* baixar: um botão só, com o menu dos formatos pendurado nele */
+.vid-baixar{position:relative}
+.vid-baixar .seta{font-size:11px;opacity:.85;margin-left:-2px}
+.vid-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:20;min-width:190px;
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:5px;
+  box-shadow:0 12px 28px rgba(14,26,43,.16);display:flex;flex-direction:column}
+.vid-menu button{font-family:var(--ff-d);font-size:13.5px;font-weight:600;color:var(--ink);
+  background:none;border:0;border-radius:8px;padding:9px 11px;text-align:left;cursor:pointer}
+.vid-menu button:hover{background:var(--panel-2)}
+.vid-menu button i{font-style:normal;font-weight:500;color:var(--ink-2);margin-left:6px}
 @media (max-width:720px){
   .vid-caixa{margin:0 auto}
   .vid-caixa video{max-width:220px}
