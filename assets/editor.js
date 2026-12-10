@@ -1655,6 +1655,12 @@ function ligarEditor(){
      do seu filme. */
   function ligarCaixaVideo(o){
     var p = o.pre, marca = null, tmr = null, pedindo = false;
+    /* Guarda a data do arquivo no instante do pedido. Se a esteira morrer no
+       meio — o contêiner tem pouca memória e já foi morto assim —, o trabalho
+       some e a consulta volta a entregar o arquivo ANTIGO. Sem esta marca, a
+       caixa dava a geração por pronta e a pessoa ficava gerando de novo sem
+       entender por quê. */
+    var marcaDoPedido = null, pedidoEm = 0, LIMITE_DE_ESPERA = 9 * 60 * 1000;
     var elGerar = $('bt' + p + 'Gerar'), elBaixar = $('bt' + p + 'Baixar');
     var elBaixo = $(p + 'Baixo'), elMenu = $(p + 'Menu');
 
@@ -1750,10 +1756,24 @@ function ligarEditor(){
           return;
         }
         if(d.video && d.video.url){
-          clearTimeout(tmr);
           /* O endereço não muda entre uma geração e outra: quem diz que o
              arquivo é outro é a data de envio. */
           var trocou = !!d.video.quando && !!marca && d.video.quando !== marca;
+          var mesmoDeAntes = pedindo && marcaDoPedido && d.video.quando === marcaDoPedido;
+          if(mesmoDeAntes){
+            if(Date.now() - pedidoEm < LIMITE_DE_ESPERA){
+              tmr = setTimeout(olhar, 4000);      /* ainda é o arquivo velho */
+              return;
+            }
+            clearTimeout(tmr); pedindo = false;
+            elGerar.disabled = false;
+            elGerar.textContent = 'Tentar de novo';
+            estado('');
+            aviso2('A geração não chegou ao fim e o arquivo continua o de antes. '+
+                   'Tente de novo; se repetir, me avise que eu vejo o registro da esteira.','ruim');
+            return;
+          }
+          clearTimeout(tmr);
           var avisar = (pedindo || trocou) && !primeira;
           pedindo = false;
           rascunho[o.campo] = d.video.url;
@@ -1798,6 +1818,7 @@ function ligarEditor(){
       bt.disabled = true; bt.textContent = 'Pedindo…';
       pedirVideo(rascunho.slug, o.filme).then(function(){
         pedindo = true;
+        marcaDoPedido = marca; pedidoEm = Date.now();
         bt.textContent = 'Gerando…';
         estado('preparando · pode fechar a página', 1);
         aviso2('Começou a gerar. Leva uns ' + o.minutos + '; você pode sair daqui e voltar '+
