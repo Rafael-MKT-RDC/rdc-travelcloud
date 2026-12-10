@@ -68,7 +68,9 @@ app.all('/api/video', async (req, res) => {
       if (blobs && blobs[0]) video = { url: blobs[0].url, quando: blobs[0].uploadedAt, bytes: blobs[0].size };
     } catch (e) { /* sem token ou Blob fora do ar: segue sem vídeo */ }
     const t = trabalhos.get(slug);
-    const gerando = t && t.estado === 'rodando' ? { desde: new Date(t.desde).toISOString() } : null;
+    const gerando = t && t.estado === 'rodando'
+      ? { desde: new Date(t.desde).toISOString(), fase: t.fase || 'preparando', pct: t.pct || 1 }
+      : null;
     const falha = t && t.estado === 'falhou' ? t.erro : null;
     return res.status(200).json({ video, gerando, falha });
   }
@@ -79,7 +81,7 @@ app.all('/api/video', async (req, res) => {
   if (jaRodando && jaRodando.estado === 'rodando')
     return res.status(200).json({ ok: true, jaRodando: true });
 
-  trabalhos.set(slug, { estado: 'rodando', desde: Date.now() });
+  trabalhos.set(slug, { estado: 'rodando', desde: Date.now(), fase: 'preparando', pct: 1 });
   res.status(200).json({ ok: true });
 
   /* em segundo plano: quem perguntar pelo GET descobre quando terminou */
@@ -87,7 +89,12 @@ app.all('/api/video', async (req, res) => {
     try {
       const { gerar } = await import('file://' + path.join(RAIZ, 'tools', 'gerar-video.mjs'));
       const base = process.env.TC_BASE || ('http://127.0.0.1:' + PORTA);
-      const r = await gerar({ slug, base, vel: 1.5 });
+      const r = await gerar({ slug, base, vel: 1.5, aoProgresso: p => {
+        const t = trabalhos.get(slug);
+        if (t && t.estado === 'rodando') { t.fase = p.fase; t.pct = p.pct; }
+      }});
+      const t = trabalhos.get(slug);
+      if (t) { t.fase = 'guardando o arquivo'; t.pct = 96; }
       const { put } = await import('@vercel/blob');
       await put('videos/' + slug + '.mp4', fs.readFileSync(r.mp4), {
         access: 'public', contentType: 'video/mp4',
