@@ -11,7 +11,7 @@ FROM node:20-bookworm-slim
 # ffmpeg junta os quadros; as fontes evitam que o protótipo renderize com
 # fallback feio quando o Google Fonts demorar
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg ca-certificates fonts-liberation fonts-dejavu-core \
+      ffmpeg gifsicle ca-certificates fonts-liberation fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
