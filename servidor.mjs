@@ -54,6 +54,26 @@ async function handler(nome) {
    pedido vira um trabalho em segundo plano e a consulta olha o Blob. */
 const trabalhos = new Map();
 
+/* A Railway põe o serviço para dormir quando para de chegar pedido de fora, e
+   a caixa do editor promete que dá para fechar a página enquanto o filme é
+   gerado. Se ninguém estiver olhando, o render de cinco minutos morreria no
+   meio. Então, enquanto houver trabalho rodando, o próprio servidor se cutuca
+   pela porta da rua — é o que conta como movimento para a Railway. */
+let cutucada = null;
+function manterAcordado() {
+  const fora = process.env.RAILWAY_PUBLIC_DOMAIN
+    ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN
+    : (/^https?:\/\//.test(process.env.TC_BASE || '') && !/127\.0\.0\.1|localhost/.test(process.env.TC_BASE)
+       ? process.env.TC_BASE.replace(/\/$/, '') : null);
+  if (cutucada || !fora) return;
+  cutucada = setInterval(() => {
+    const rodando = [...trabalhos.values()].some(t => t.estado === 'rodando');
+    if (!rodando) { clearInterval(cutucada); cutucada = null; return; }
+    fetch(fora + '/', { method: 'HEAD' }).catch(() => {});
+  }, 40000);
+  cutucada.unref?.();
+}
+
 app.all('/api/video', async (req, res) => {
   const { conferir, tokenDaRequisicao } = await import('file://' + path.join(RAIZ, 'api', '_estado.js'));
   if (!conferir(tokenDaRequisicao(req))) return res.status(401).json({ erro: 'Faça login para continuar.' });
@@ -103,6 +123,7 @@ app.all('/api/video', async (req, res) => {
     return res.status(200).json({ ok: true, jaRodando: true });
 
   trabalhos.set(chave, { estado: 'rodando', desde: Date.now(), fase: 'preparando', pct: 1 });
+  manterAcordado();
   res.status(200).json({ ok: true });
 
   /* em segundo plano: quem perguntar pelo GET descobre quando terminou */
