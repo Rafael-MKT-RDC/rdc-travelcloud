@@ -1299,6 +1299,9 @@ function caixaVideoHTML(o){
       '<div class="vid-lado">'+
         '<div class="rodape-acoes">'+
           '<button class="b forte" id="bt'+p+'Gerar">Gerar vídeo</button>'+
+          (o.comGif
+            ? '<button class="b'+(o.tem?'':' esconde')+'" id="bt'+p+'Gif">Baixar GIF</button>'
+            : '')+
           '<button class="b'+(o.tem?'':' esconde')+'" id="bt'+p+'Baixar">Baixar MP4</button>'+
         '</div>'+
         '<div class="vid-andamento esconde" id="'+p+'Andamento">'+
@@ -1448,10 +1451,11 @@ function verEditor(cfg, idx){
     rodape:'Sai em MP4, em pé, no tamanho do telefone — pronto para apresentação, '+
            'e-mail e WhatsApp.' })+
 
-  caixaVideoHTML({ pre:'vidP', titulo:'Vídeo do Prime', tem: !!cfg.videoPrime,
+  caixaVideoHTML({ pre:'vidP', titulo:'Vídeo do Prime', tem: !!cfg.videoPrime, comGif:true,
     chamada:'O filme curto de nove segundos: o aparelho entra girando, para de pé no '+
             'resumo da reserva e o valor desce até o preço com o Prime.',
-    rodape:'Mesmo caminho do outro: gera aqui, fica guardado neste cliente.' })+
+    rodape:'O GIF sai sem fundo, para entrar em qualquer apresentação. '+
+           'O MP4 é o mesmo filme com fundo branco, para onde GIF não serve.' })+
 
   '<div class="bloco"><h2>Publicar</h2>'+
     '<p class="dica">É só salvar: o link entra no ar na hora, em '+
@@ -1643,6 +1647,7 @@ function ligarEditor(){
   function ligarCaixaVideo(o){
     var p = o.pre, marca = null, tmr = null, pedindo = false;
     var elGerar = $('bt' + p + 'Gerar'), elBaixar = $('bt' + p + 'Baixar');
+    var elGif = o.campoGif ? $('bt' + p + 'Gif') : null;
 
     /* O arquivo no Blob mantém sempre o mesmo endereço quando é gerado de
        novo, e vem com cache de um ano. Sem esta marca de data, o navegador
@@ -1659,6 +1664,7 @@ function ligarEditor(){
       var tem = !!rascunho[o.campo], tela = $(p + 'Tela'), alvo = url();
       $(p + 'Caixa').classList.toggle('esconde', !tem);
       elBaixar.classList.toggle('esconde', !tem);
+      if(elGif) elGif.classList.toggle('esconde', !rascunho[o.campoGif]);
       if(tem && tela.getAttribute('src') !== alvo){ tela.setAttribute('src', alvo); tela.load(); }
       if(!tem){ tela.removeAttribute('src'); tela.load(); }
     }
@@ -1692,6 +1698,24 @@ function ligarEditor(){
       });
     };
 
+    /* o GIF vem do mesmo trabalho e mora ao lado do MP4 */
+    if(elGif) elGif.onclick = function(){
+      var bt = this, antes = bt.textContent, end = rascunho[o.campoGif];
+      if(!end) return;
+      if(marca) end += (end.indexOf('?') < 0 ? '?' : '&') + 'v=' + encodeURIComponent(marca);
+      bt.textContent = 'Baixando…'; bt.disabled = true;
+      function solta(){ bt.textContent = antes; bt.disabled = false; }
+      fetch(end).then(function(r){
+        if(!r.ok) throw new Error('resposta ' + r.status);
+        return r.blob();
+      }).then(function(b){
+        var u = URL.createObjectURL(b);
+        baixa(o.arquivo + '-' + (rascunho.slug || 'cliente') + '.gif', u);
+        setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
+        solta();
+      }).catch(function(){ window.open(end, '_blank'); solta(); });
+    };
+
     function olhar(primeira){
       if(!rascunho.slug) return;
       consultarVideo(rascunho.slug, o.filme).then(function(d){
@@ -1718,6 +1742,7 @@ function ligarEditor(){
           var avisar = (pedindo || trocou) && !primeira;
           pedindo = false;
           rascunho[o.campo] = d.video.url;
+          if(o.campoGif && d.gif && d.gif.url) rascunho[o.campoGif] = d.gif.url;
           if(d.video.quando) marca = d.video.quando;
           pinta();
           estado('');
@@ -1776,7 +1801,7 @@ function ligarEditor(){
   ligarCaixaVideo({ pre:'vid',  filme:'navegacao', campo:'video',
                     arquivo:'prototipo', minutos:'3 minutos' });
   ligarCaixaVideo({ pre:'vidP', filme:'prime',     campo:'videoPrime',
-                    arquivo:'prime',     minutos:'2 minutos' });
+                    campoGif:'gifPrime', arquivo:'prime', minutos:'2 minutos' });
 
 
   $('fNome').oninput = function(){
