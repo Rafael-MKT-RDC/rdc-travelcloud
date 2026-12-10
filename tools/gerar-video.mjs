@@ -55,17 +55,41 @@ export async function gerar(opcoes) {
     await pag.addScriptTag({ path: path.join(RAIZ, 'assets', 'roteiro.js') });
   }
 
-  /* captura em paralelo com a jornada, batendo com o relógio */
-  let n = 0, parar = false;
+  /* Captura em paralelo com a jornada, batendo com o relógio.
+
+     Duas lições de produção estão aqui. A primeira: o recarregar entre as duas
+     jornadas acontece enquanto este laço tira fotos, e uma foto tirada no meio
+     da navegação devolve "Unable to capture screenshot". Por isso a pausa —
+     e, ao voltar, o relógio é reancorado para não disparar uma rajada de
+     quadros atrasados. A segunda: uma foto que falha não pode derrubar nada;
+     ela é pulada, e só uma sequência longa de falhas é tratada como erro. */
+  let n = 0, parar = false, pausado = false, dormindo = false, falhasSeguidas = 0;
   async function capturar() {
-    const t0 = Date.now();
+    let t0 = Date.now();
     while (!parar) {
+      if (pausado) {
+        dormindo = true;                        /* avisa que a foto em voo já terminou */
+        await new Promise(r => setTimeout(r, 30));
+        t0 = Date.now() - n * (1000 / FPS);     /* reancora o relógio */
+        continue;
+      }
+      dormindo = false;
       const falta = t0 + n * (1000 / FPS) - Date.now();
       if (falta > 2) await new Promise(r => setTimeout(r, falta));
-      if (parar) break;
-      try { await pag.screenshot({ path: path.join(quadros, String(n).padStart(5, '0') + '.png') }); }
-      catch (e) { if (!parar) throw e; }
-      n++;
+      if (parar || pausado) continue;
+      try {
+        /* tempo limite curto de propósito: o padrão do Playwright é 30s, mais
+           que um bloco inteiro do filme — uma foto pendurada comia a jornada
+           toda em silêncio */
+        await pag.screenshot({ path: path.join(quadros, String(n).padStart(5, '0') + '.png'),
+                               timeout: 5000 });
+        n++; falhasSeguidas = 0;
+      } catch (e) {
+        if (parar) break;
+        falhasSeguidas++;
+        if (falhasSeguidas > 40) throw e;       /* aí sim é defeito, não soluço */
+        await new Promise(r => setTimeout(r, 40));
+      }
     }
   }
 
@@ -80,18 +104,36 @@ export async function gerar(opcoes) {
     avisos.push(...erros);
   }
 
+  /* Pausar não é só erguer a bandeira: a foto que já estava em voo continua,
+     e é justamente ela que fica pendurada durante o recarregar. Aqui a pausa
+     espera o laço confirmar que parou antes de deixar navegar. */
+  async function pausarCaptura() {
+    pausado = true;
+    const limite = Date.now() + 10000;
+    while (!dormindo && !parar && Date.now() < limite)
+      await new Promise(r => setTimeout(r, 20));
+  }
+
+  /* a promessa da captura é vigiada desde já: solta, uma rejeição dela
+     derrubaria o processo inteiro do servidor */
+  let erroDaCaptura = null;
+  let emCurso = null;
   try {
     await abrir();
-    const emCurso = capturar();
+    emCurso = capturar().catch(e => { erroDaCaptura = e; parar = true; });
     await bloco('HOSPEDAGEM');
+    await pausarCaptura();             /* não fotografa durante o recarregar */
     await abrir();                     /* o recarregar é o corte entre as jornadas */
+    pausado = false;
     await bloco('PASSAGENS');
     parar = true;
     await emCurso;
   } finally {
     parar = true;
+    if (emCurso) await emCurso.catch(() => {});
     await nav.close().catch(() => {});
   }
+  if (erroDaCaptura) throw erroDaCaptura;
 
   if (n < FPS * 10) throw new Error(`gravação curta demais: só ${n} quadros`);
 
@@ -100,7 +142,9 @@ export async function gerar(opcoes) {
     '-i', path.join(quadros, '%05d.png'),
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-preset', 'slow',
     '-movflags', '+faststart', mp4]);
-  fs.rmSync(quadros, { recursive: true, force: true });
+  /* TC_GUARDA_QUADROS=1 preserva os PNGs: serve para conferir se a captura
+     ficou contínua quando algo sair estranho */
+  if (!process.env.TC_GUARDA_QUADROS) fs.rmSync(quadros, { recursive: true, force: true });
 
   return { mp4, bytes: fs.statSync(mp4).size, segundos: n / FPS, largura: LARG, altura: ALT, avisos };
 }
