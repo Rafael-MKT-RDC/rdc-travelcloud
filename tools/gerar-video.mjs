@@ -184,76 +184,6 @@ export async function gerar(opcoes) {
       await new Promise(r => setTimeout(r, 20));
   }
 
-  /* Captura pelo compositor do Chromium, no lugar de foto a foto.
-
-     No filme do Prime o aparelho se mexe em todo quadro, e a foto a foto não
-     alcança 25 por segundo num quadro de 800x1080 — medi 15 com PNG e 20 com
-     JPEG, contra 52 aqui. Com menos quadros do que o filme pede, o movimento
-     sai aos pulos. Além disso cada quadro chega com a hora em que foi pintado,
-     então a remontagem em 25 fps é feita pelo relógio: cada casa de 40 ms fica
-     com o último quadro pintado até ali, que é o que um olho veria.
-
-     O filme da navegação continua na foto a foto: ele é quase todo tela
-     parada, já está no ar e funcionando, e não há por que mexer. */
-  async function capturarPorScreencast(trabalho) {
-    const bruto = path.join(SAIDA, 'bruto');
-    fs.mkdirSync(bruto, { recursive: true });
-    const cli = await pag.context().newCDPSession(pag);
-    const tempos = [];
-    let i = 0, fechado = false;
-    cli.on('Page.screencastFrame', async (f) => {
-      if (!fechado) {
-        fs.writeFileSync(path.join(bruto, String(i).padStart(6, '0') + '.jpg'),
-                         Buffer.from(f.data, 'base64'));
-        tempos.push(Date.now());
-        i++; n = i;
-      }
-      try { await cli.send('Page.screencastFrameAck', { sessionId: f.sessionId }); } catch (e) {}
-    });
-    await cli.send('Page.startScreencast',
-      { format: 'jpeg', quality: 95, maxWidth: LARG * DSF, maxHeight: ALT * DSF, everyNthFrame: 1 });
-    const t0 = Date.now();
-    await trabalho();
-    await new Promise(r => setTimeout(r, 240));   /* deixa o último quadro chegar */
-    fechado = true;
-    try { await cli.send('Page.stopScreencast'); } catch (e) {}
-    const tFim = Date.now();
-    if (!tempos.length) throw new Error('o screencast não entregou quadro nenhum');
-    /* A média do filme inteiro não serve: nas paradas o navegador não pinta
-       nada, e isso puxa a conta para baixo sem que haja problema nenhum. O que
-       interessa é a cadência ENQUANTO há movimento — a metade mais rápida dos
-       intervalos. */
-    const vãos = [];
-    for (let v = 1; v < tempos.length; v++) vãos.push(tempos[v] - tempos[v - 1]);
-    vãos.sort((x, y) => x - y);
-    const rapidos = vãos.slice(0, Math.max(1, Math.round(vãos.length / 2)));
-    const cadencia = 1000 / (rapidos.reduce((a2, b2) => a2 + b2, 0) / rapidos.length);
-    if (cadencia < FPS)
-      avisos.push('em movimento o navegador pintou ' + cadencia.toFixed(1) +
-                  ' quadros/s, abaixo dos ' + FPS + ' do filme');
-
-    let k = 0, j = 0;
-    for (let t = t0; t <= tFim; t += 1000 / FPS) {
-      /* o quadro MAIS PERTO da casa, não o último antes dela: com a pintura
-         e a montagem em cadências parecidas, pegar o último antes repetia um
-         quadro aqui e pulava outro ali — e isso se vê como tranco */
-      while (j + 1 < tempos.length &&
-             Math.abs(tempos[j + 1] - t) <= Math.abs(tempos[j] - t)) j++;
-      fs.linkSync(path.join(bruto, String(j).padStart(6, '0') + '.jpg'),
-                  path.join(quadros, String(k).padStart(5, '0') + '.jpg'));
-      k++;
-    }
-    fs.rmSync(bruto, { recursive: true, force: true });
-    return k;
-  }
-
-  /* Captura quadro a quadro, com o roteiro parado entre uma foto e outra.
-
-     O navegador avisa que pintou um quadro, aqui a foto é tirada, e só então
-     ele recebe ordem de andar mais 1/25 de segundo. Não há como repetir nem
-     perder quadro: o filme sai idêntico em qualquer máquina. É mais devagar
-     que o tempo real — uns 30 segundos para nove de filme — mas é o preço de
-     um resultado que não depende de quem está rodando. */
   async function capturarPasso(blocos) {
     let i = 0;
 
@@ -332,11 +262,8 @@ export async function gerar(opcoes) {
       const R = window.TCRoteiro;
       return blocos.reduce((t, b) => t + R.duracaoPrevista(R[b], v), 0) + rabo;
     }, [F.blocos, VEL, F.rabo])));
-    const abertura = Date.now();
     relogio = setInterval(() => {
-      const f = F.captura === 'screencast'
-        ? (Date.now() - abertura) / previstoMs
-        : n / (previstoMs / 1000 * FPS);   /* 'passo' e 'fotos' contam quadros */
+      const f = n / (previstoMs / 1000 * FPS);
       if (!parar) aviso({ fase: 'gravando a jornada', pct: Math.min(88, 4 + Math.round(f * 84)) });
     }, 1500);
 
@@ -355,10 +282,6 @@ export async function gerar(opcoes) {
     if (F.captura === 'passo') {
       quadrosProntos = await capturarPasso(F.blocos);
       cadenciaCerta = true;
-      parar = true;
-    } else if (F.captura === 'screencast') {
-      quadrosProntos = await capturarPorScreencast(rodarBlocos);
-      cadenciaCerta = true;            /* já remontado em 25 fps pelo relógio */
       parar = true;
     } else {
       emCurso = capturar().catch(e => { erroDaCaptura = e; parar = true; });
