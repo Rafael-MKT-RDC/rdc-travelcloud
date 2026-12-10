@@ -290,6 +290,20 @@ code{background:var(--panel-2);border-radius:5px;padding:2px 6px;font-size:12.5p
 /* escolha do estilo da cena (só aparece quando há dois aparelhos) */
 .escolha{display:flex;gap:8px;flex-wrap:wrap}
 .escolha .b.on{border-color:var(--live);color:var(--live);font-weight:700}
+
+/* vídeo do protótipo */
+.vid-linha{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+.vid-caixa{border:1px solid var(--line);border-radius:14px;padding:10px;
+  background:var(--panel-2);line-height:0}
+.vid-caixa video{display:block;max-width:300px;width:100%;height:auto;border-radius:8px}
+.vid-lado{flex:1 1 240px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.vid-lado .rodape-acoes{margin-top:0}
+.vid-lado .solta{width:100%}
+@media (max-width:720px){
+  .vid-caixa{margin:0 auto}
+  .vid-caixa video{max-width:220px}
+  .vid-lado{flex:1 1 100%}
+}
 @media (max-width:640px){
   .mock-caixa{margin:0 auto}
   .mock-caixa canvas,.mock-caixa img{max-width:220px}

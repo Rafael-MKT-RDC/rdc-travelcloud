@@ -1397,6 +1397,31 @@ function verEditor(cfg, idx){
       '</div>'+
     '</div></div>'+
 
+  '<div class="bloco"><h2>Vídeo do protótipo</h2>'+
+    '<p class="dica">O filme da jornada completa — hospedagem e passagens — com a '+
+    'marca do cliente. O arquivo é gerado fora da plataforma e fica guardado aqui, '+
+    'no cadastro deste cliente.</p>'+
+    '<div class="vid-linha">'+
+      '<div class="vid-caixa'+(cfg.video?'':' esconde')+'" id="vidCaixa">'+
+        '<video id="vidTela" preload="metadata" controls playsinline></video></div>'+
+      '<div class="vid-lado">'+
+        '<div class="escolha'+(cfg.video?'':' esconde')+'" id="vidVel">'+
+          '<button type="button" class="b mini on" data-vel="1">1×</button>'+
+          '<button type="button" class="b mini" data-vel="1.5">1,5×</button>'+
+          '<button type="button" class="b mini" data-vel="2">2×</button>'+
+        '</div>'+
+        '<div class="rodape-acoes'+(cfg.video?'':' esconde')+'" id="vidAcoes">'+
+          '<button class="b" id="btVidBaixar">Baixar MP4</button></div>'+
+        '<label class="solta" id="zonaVid">'+
+          '<b id="vidRotulo">'+(cfg.video?'Trocar o vídeo':'Clique ou arraste o MP4')+'</b>'+
+          '<small>MP4 de até 4 MB</small>'+
+          '<input type="file" id="fVid" accept="video/mp4,video/*"></label>'+
+        '<button class="b mini perigo'+(cfg.video?'':' esconde')+'" id="btTiraVid">Remover vídeo</button>'+
+        '<p class="dica" style="margin:0">A velocidade vale para assistir aqui. '+
+        'O download entrega o arquivo como ele foi gerado.</p>'+
+      '</div>'+
+    '</div></div>'+
+
   '<div class="bloco"><h2>Publicar</h2>'+
     '<p class="dica">É só salvar: o link entra no ar na hora, em '+
       '<code>'+esc(SITE)+'/<span id="vSlug2">'+esc(cfg.slug||'cliente')+'</span></code>.</p>'+
@@ -1574,6 +1599,94 @@ function ligarEditor(){
     }, torto);
   };
   $('btQrSvg').onclick = function(){ qrBaixaSVG(linkAtual(), 'qr-' + (rascunho.slug||'cliente')); };
+
+  /* --- vídeo do protótipo ---
+     O navegador não monta esse filme: ele é gerado fora e fica guardado no
+     Blob, como o logo e o print do app. Aqui a caixa só mostra, acelera e
+     entrega. */
+  function pintaVideo(){
+    var tem = !!rascunho.video, tela = $('vidTela');
+    $('vidCaixa').classList.toggle('esconde', !tem);
+    $('vidVel').classList.toggle('esconde', !tem);
+    $('vidAcoes').classList.toggle('esconde', !tem);
+    $('btTiraVid').classList.toggle('esconde', !tem);
+    $('vidRotulo').textContent = tem ? 'Trocar o vídeo' : 'Clique ou arraste o MP4';
+    if(tem && tela.getAttribute('src') !== rascunho.video){
+      tela.setAttribute('src', rascunho.video);
+      tela.playbackRate = velAtual;
+    }
+    if(!tem){ tela.removeAttribute('src'); tela.load(); }
+  }
+  var velAtual = 1;
+  pintaVideo();
+
+  [].forEach.call(document.querySelectorAll('#vidVel [data-vel]'), function(bt){
+    bt.onclick = function(){
+      velAtual = parseFloat(this.getAttribute('data-vel'));
+      $('vidTela').playbackRate = velAtual;
+      [].forEach.call(document.querySelectorAll('#vidVel [data-vel]'), function(o){
+        o.classList.toggle('on', o === bt);
+      });
+    };
+  });
+
+  /* O Blob fica em outro domínio, e o atributo download é ignorado entre
+     domínios — o navegador abriria o vídeo numa aba. Por isso busca o arquivo
+     e entrega por object URL, que baixa de verdade. */
+  $('btVidBaixar').onclick = function(){
+    var bt = this, antes = bt.textContent;
+    if(!rascunho.video) return;
+    bt.textContent = 'Baixando…'; bt.disabled = true;
+    function solta(){ bt.textContent = antes; bt.disabled = false; }
+    fetch(rascunho.video).then(function(r){
+      if(!r.ok) throw new Error('resposta ' + r.status);
+      return r.blob();
+    }).then(function(b){
+      var u = URL.createObjectURL(b);
+      baixa('prototipo-' + (rascunho.slug || 'cliente') + '.mp4', u);
+      setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
+      solta();
+    }).catch(function(){
+      window.open(rascunho.video, '_blank');   /* último recurso: abre numa aba */
+      solta();
+    });
+  };
+
+  function receberVideo(f){
+    if(!f) return;
+    if(!/^video\//.test(f.type || '')){
+      aviso2('Esse arquivo não é um vídeo. Envie o MP4.','ruim'); return;
+    }
+    if(f.size > 4 * 1024 * 1024){
+      aviso2('Vídeo de ' + (f.size/1048576).toFixed(1) + ' MB. O limite de envio é 4 MB — '+
+             'peça uma versão mais curta ou mais comprimida.','ruim');
+      return;
+    }
+    aviso2('Enviando o vídeo…','info');
+    var fr = new FileReader();
+    fr.onload = function(){
+      pedir('/api/arquivo', {method:'POST', body: JSON.stringify({nome: f.name, dados: fr.result})})
+        .then(function(d){
+          rascunho.video = d.url; pintaVideo();
+          aviso2('Vídeo guardado. Salve o protótipo para valer para todo mundo.','bom');
+        })
+        /* sem embutir o arquivo no cadastro: dois megabytes em base64 dentro
+           do registro do cliente quebrariam o salvamento */
+        .catch(function(e){ aviso2('Não consegui subir o vídeo: ' + (e.message||'falhou') + '.','ruim'); });
+    };
+    fr.readAsDataURL(f);
+  }
+  $('fVid').onchange = function(){ receberVideo(this.files[0]); this.value = ''; };
+  $('zonaVid').addEventListener('dragover', function(e){ e.preventDefault(); this.classList.add('sobre'); });
+  $('zonaVid').addEventListener('dragleave', function(){ this.classList.remove('sobre'); });
+  $('zonaVid').addEventListener('drop', function(e){
+    e.preventDefault(); this.classList.remove('sobre');
+    receberVideo(e.dataTransfer.files[0]);
+  });
+  $('btTiraVid').onclick = function(){
+    rascunho.video = null; pintaVideo();
+    aviso2('Vídeo removido. Salve para valer para todo mundo.','info');
+  };
 
   $('fNome').oninput = function(){
     rascunho.cliente = this.value;
