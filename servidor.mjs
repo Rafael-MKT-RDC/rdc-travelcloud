@@ -64,27 +64,36 @@ app.all('/api/video', async (req, res) => {
   /* Dois filmes por cliente, cada um com seu arquivo e seu trabalho:
      a navegação (o sufixo vazio, que já estava no ar) e o do Prime. */
   const filme = corpo.filme === 'prime' ? 'prime' : 'navegacao';
-  const arquivo = 'videos/' + slug + (filme === 'prime' ? '-prime' : '') + '.mp4';
+  const base0 = 'videos/' + slug + (filme === 'prime' ? '-prime' : '');
+  const arquivo = base0 + '.mp4';
+  /* o filme do Prime entrega também um GIF, transparente, que é o formato em
+     que esse material é usado nas apresentações */
+  const arquivoGif = filme === 'prime' ? base0 + '.gif' : null;
   const chave = slug + '|' + filme;
 
-  if (req.method === 'GET') {
-    let video = null;
+  async function acharNoBlob(nome) {
+    if (!nome) return null;
     try {
       const { list } = await import('@vercel/blob');
-      const { blobs } = await list({ prefix: arquivo, limit: 2 });
+      const { blobs } = await list({ prefix: nome, limit: 2 });
       /* confere o nome exato antes de aceitar: o prefixo é uma busca, não uma
          igualdade, e um filme não pode devolver o arquivo do outro */
       const lista = blobs || [];
-      const achado = lista.filter(b => b.pathname === arquivo)[0] ||
+      const achado = lista.filter(b => b.pathname === nome)[0] ||
                      (lista.length === 1 ? lista[0] : null);
-      if (achado) video = { url: achado.url, quando: achado.uploadedAt, bytes: achado.size };
-    } catch (e) { /* sem token ou Blob fora do ar: segue sem vídeo */ }
+      return achado ? { url: achado.url, quando: achado.uploadedAt, bytes: achado.size } : null;
+    } catch (e) { return null; }   /* sem token ou Blob fora do ar */
+  }
+
+  if (req.method === 'GET') {
+    const video = await acharNoBlob(arquivo);
+    const gif = await acharNoBlob(arquivoGif);
     const t = trabalhos.get(chave);
     const gerando = t && t.estado === 'rodando'
       ? { desde: new Date(t.desde).toISOString(), fase: t.fase || 'preparando', pct: t.pct || 1 }
       : null;
     const falha = t && t.estado === 'falhou' ? t.erro : null;
-    return res.status(200).json({ video, gerando, falha });
+    return res.status(200).json({ video, gif, gerando, falha });
   }
 
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Use GET ou POST.' });
@@ -112,9 +121,16 @@ app.all('/api/video', async (req, res) => {
         access: 'public', contentType: 'video/mp4',
         addRandomSuffix: false, allowOverwrite: true
       });
+      if (r.gif && arquivoGif) {
+        await put(arquivoGif, fs.readFileSync(r.gif), {
+          access: 'public', contentType: 'image/gif',
+          addRandomSuffix: false, allowOverwrite: true
+        });
+      }
       fs.rmSync(path.dirname(r.mp4), { recursive: true, force: true });
       trabalhos.set(chave, { estado: 'pronto', quando: Date.now() });
-      console.log('vídeo pronto: ' + chave + ' · ' + (r.bytes/1048576).toFixed(2) + ' MB · ' +
+      console.log('vídeo pronto: ' + chave + ' · ' + (r.bytes/1048576).toFixed(2) + ' MB' +
+                  (r.bytesGif ? ' + gif ' + (r.bytesGif/1048576).toFixed(2) + ' MB' : '') + ' · ' +
                   Math.round(r.segundos) + 's · ' + r.fps + ' q/s' +
                   (r.avisos.length ? ' · avisos: ' + r.avisos.join(' | ') : ''));
     } catch (e) {
