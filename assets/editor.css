@@ -298,7 +298,10 @@ code{background:var(--panel-2);border-radius:5px;padding:2px 6px;font-size:12.5p
 .vid-caixa video{display:block;max-width:300px;width:100%;height:auto;border-radius:8px}
 .vid-lado{flex:1 1 240px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
 .vid-lado .rodape-acoes{margin-top:0}
-.vid-lado .solta{width:100%}
+.vid-lado .vid-andamento{width:100%;display:flex;flex-direction:column;gap:7px}
+.vid-barra{height:6px;border-radius:6px;background:var(--line);overflow:hidden}
+.vid-barra i{display:block;height:100%;width:1%;border-radius:6px;background:var(--live);
+  transition:width .6s ease}
 @media (max-width:720px){
   .vid-caixa{margin:0 auto}
   .vid-caixa video{max-width:220px}
