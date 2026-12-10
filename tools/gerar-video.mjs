@@ -33,13 +33,19 @@ const FILMES = {
   navegacao: { larg: 804, alt:  904, fundo: '#ECEDF2', blocos: ['HOSPEDAGEM', 'PASSAGENS'],
                vel: null, travarMoldura: true,  rabo: 2600, nome: 'prototipo',
                captura: 'fotos',      ext: 'png' },
-  prime:     { larg: 800, alt: 1080, fundo: '#FFFFFF', blocos: ['PRIME'],
+  /* O filme do Prime é gravado QUADRO A QUADRO, num relógio fixo: o roteiro
+     avança 1/25 de segundo, a foto é tirada, e só então ele avança de novo.
+     Sai sempre igual, rápida ou lenta a máquina — em tempo real a Railway
+     repetia quadros e dava a sensação de travada. E, como cada quadro é uma
+     foto de verdade, dá para pedir fundo transparente, que é como o GIF
+     aprovado foi entregue. */
+  prime:     { larg: 800, alt: 1080, fundo: 'transparent', blocos: ['PRIME'],
                vel: 1,    travarMoldura: false, rabo: 600,  nome: 'prime',
-               captura: 'screencast', ext: 'jpg', preparo: true, fps: 25,
+               captura: 'passo', ext: 'png', preparo: true, fps: 25,
                /* grava no dobro da resolução e reduz na montagem: o texto da
-                  tela fica nítido de verdade, e a captura aguenta — medi 59
-                  quadros/s em 1600x2160, o mesmo que em 800x1080 */
-               dsf: 2, saidaLarg: 1080, crf: 17 }
+                  tela fica nítido de verdade */
+               dsf: 2, saidaLarg: 1080, crf: 17, semFundo: true,
+               gif: true, gifLarg: 800, gifCores: 128 }
 };
 
 const ESTILO = (fundo, travar) => `html,body{background:${fundo}!important;margin:0;height:100%;
@@ -233,6 +239,46 @@ export async function gerar(opcoes) {
     return k;
   }
 
+  /* Captura quadro a quadro, com o roteiro parado entre uma foto e outra.
+
+     O navegador avisa que pintou um quadro, aqui a foto é tirada, e só então
+     ele recebe ordem de andar mais 1/25 de segundo. Não há como repetir nem
+     perder quadro: o filme sai idêntico em qualquer máquina. É mais devagar
+     que o tempo real — uns 30 segundos para nove de filme — mas é o preço de
+     um resultado que não depende de quem está rodando. */
+  async function capturarPasso(blocos) {
+    let i = 0;
+    await pag.exposeFunction('__tcFoto', async () => {
+      await pag.screenshot({ path: path.join(quadros, String(i).padStart(5, '0') + '.png'),
+                             omitBackground: !!F.semFundo, type: 'png', timeout: 15000 });
+      i++; n = i;                     /* a barra do editor lê n */
+      return i;
+    });
+    const erros = await pag.evaluate(async ([blocos, vel, fps]) => {
+      const R = window.TCRoteiro;
+      const e = window.__tcEstudio;
+      e.fixo = true; e.fps = fps;
+      const antes = e.erros.length;
+      let fim = false;
+      const roteiro = (async () => {
+        for (const b of blocos) await e.rodar(R[b]);
+        fim = true;
+      })();
+      /* o primeiro quadro é o palco já montado, antes de qualquer passo */
+      await window.__tcFoto();
+      let guarda = 0;
+      while (!fim && guarda++ < 20000) {
+        e.umQuadro();
+        await window.__tcFoto();
+        await new Promise(r => setTimeout(r, 0));   /* deixa as promessas do roteiro andarem */
+      }
+      await roteiro;
+      return e.erros.slice(antes);
+    }, [blocos, VEL, FPS]);
+    avisos.push(...erros);
+    return i;
+  }
+
   /* a promessa da captura é vigiada desde já: solta, uma rejeição dela
      derrubaria o processo inteiro do servidor */
   let erroDaCaptura = null;
@@ -252,7 +298,7 @@ export async function gerar(opcoes) {
     relogio = setInterval(() => {
       const f = F.captura === 'screencast'
         ? (Date.now() - abertura) / previstoMs
-        : n / (previstoMs / 1000 * FPS);
+        : n / (previstoMs / 1000 * FPS);   /* 'passo' e 'fotos' contam quadros */
       if (!parar) aviso({ fase: 'gravando a jornada', pct: Math.min(88, 4 + Math.round(f * 84)) });
     }, 1500);
 
@@ -268,7 +314,11 @@ export async function gerar(opcoes) {
       }
     };
 
-    if (F.captura === 'screencast') {
+    if (F.captura === 'passo') {
+      quadrosProntos = await capturarPasso(F.blocos);
+      cadenciaCerta = true;
+      parar = true;
+    } else if (F.captura === 'screencast') {
       quadrosProntos = await capturarPorScreencast(rodarBlocos);
       cadenciaCerta = true;            /* já remontado em 25 fps pelo relógio */
       parar = true;
@@ -298,19 +348,63 @@ export async function gerar(opcoes) {
   const fpsReal = msGravados > 0 ? n / (msGravados / 1000) : FPS;
   const fpsEntrada = cadenciaCerta ? FPS : Math.min(FPS, Math.max(5, fpsReal));
   const mp4 = path.join(SAIDA, `${F.nome}-${SLUG}.mp4`);
-  const escala = F.saidaLarg
-    ? ['-vf', 'scale=' + F.saidaLarg + ':-2:flags=lanczos']
-    : [];
-  await roda('ffmpeg', ['-v', 'error', '-y', '-framerate', fpsEntrada.toFixed(3),
-    '-i', path.join(quadros, '%05d.' + F.ext),
-    ...escala,
+  /* Quando os quadros têm transparência, o MP4 precisa de um fundo: vídeo não
+     guarda alfa. O branco é o que o pessoal usa em apresentação; quem quiser o
+     recorte usa o GIF. */
+  const filtros = [];
+  if (F.semFundo) filtros.push('color=white:s=' + (LARG * DSF) + 'x' + (ALT * DSF) + '[bg]');
+  const entrada = ['-framerate', fpsEntrada.toFixed(3), '-i', path.join(quadros, '%05d.' + F.ext)];
+  const vf = [];
+  if (F.saidaLarg) vf.push('scale=' + F.saidaLarg + ':-2:flags=lanczos');
+
+  await roda('ffmpeg', ['-v', 'error', '-y',
+    ...(F.semFundo ? ['-f', 'lavfi', '-i', 'color=white:s=' + (LARG * DSF) + 'x' + (ALT * DSF)] : []),
+    ...entrada,
+    ...(F.semFundo
+        ? ['-filter_complex', '[0:v][1:v]overlay=shortest=1' +
+                              (F.saidaLarg ? ',scale=' + F.saidaLarg + ':-2:flags=lanczos' : '')]
+        : (vf.length ? ['-vf', vf.join(',')] : [])),
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', String(F.crf || 20), '-preset', 'slow',
     '-r', String(FPS), '-movflags', '+faststart', mp4]);
+
+  /* O GIF é o entregável deste filme: transparente, como o aprovado. A
+     paleta guarda uma cor para o vazio e o alfa vira tudo-ou-nada. */
+  let gif = null;
+  if (F.gif) {
+    gif = path.join(SAIDA, `${F.nome}-${SLUG}.gif`);
+    const paleta = path.join(SAIDA, 'paleta.png');
+    const prep = 'fps=' + FPS + ',scale=' + (F.gifLarg || 800) + ':-1:flags=lanczos';
+    await roda('ffmpeg', ['-v', 'error', '-y', '-framerate', fpsEntrada.toFixed(3),
+      '-i', path.join(quadros, '%05d.' + F.ext),
+      '-vf', prep + ',palettegen=max_colors=' + (F.gifCores || 128) + ':reserve_transparent=1',
+      paleta]);
+    /* sem pontilhado: a tela é arte chapada, e o pontilhado só engorda o
+       arquivo — a foto do topo aguenta bem sem ele */
+    await roda('ffmpeg', ['-v', 'error', '-y', '-framerate', fpsEntrada.toFixed(3),
+      '-i', path.join(quadros, '%05d.' + F.ext), '-i', paleta,
+      '-lavfi', prep + '[x];[x][1:v]paletteuse=dither=none:alpha_threshold=128',
+      '-loop', '0', gif]);
+    fs.rmSync(paleta, { force: true });
+
+    /* O GIF transparente não aceita o truque de só guardar o que mudou entre
+       um quadro e outro, e por isso sai enorme: 7,6 MB. O gifsicle recupera
+       isso sem perder nada — medi 2,4 MB, menos que o GIF aprovado. Se ele
+       não estiver na máquina, o filme segue com o arquivo grande. */
+    try {
+      await roda('gifsicle', ['-O3', gif, '-o', gif + '.tmp']);
+      fs.renameSync(gif + '.tmp', gif);
+    } catch (e) {
+      avisos.push('gifsicle não rodou, o GIF ficou sem otimizar: ' + e.message);
+      fs.rmSync(gif + '.tmp', { force: true });
+    }
+  }
   /* TC_GUARDA_QUADROS=1 preserva os quadros: serve para conferir se a captura
      ficou contínua quando algo sair estranho */
   if (!process.env.TC_GUARDA_QUADROS) fs.rmSync(quadros, { recursive: true, force: true });
 
-  return { mp4, bytes: fs.statSync(mp4).size, segundos: quadrosProntos / fpsEntrada,
+  return { mp4, gif, bytes: fs.statSync(mp4).size,
+           bytesGif: gif ? fs.statSync(gif).size : 0,
+           segundos: quadrosProntos / fpsEntrada,
            quadros: quadrosProntos, fps: Number(fpsEntrada.toFixed(2)),
            largura: LARG, altura: ALT, avisos };
 }
